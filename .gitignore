@@ -13,3 +13,4 @@ deploy/frigate/*.db*
 deploy/frigate/model_cache/
 deploy/frigate/backup*
 deploy/frigate/go2rtc_homekit.yml
+dist/
