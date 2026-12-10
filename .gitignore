@@ -9,3 +9,7 @@ frigate/go2rtc_homekit.yml
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+deploy/frigate/*.db*
+deploy/frigate/model_cache/
+deploy/frigate/backup*
+deploy/frigate/go2rtc_homekit.yml

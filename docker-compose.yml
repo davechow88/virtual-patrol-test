@@ -1,0 +1,46 @@
+# Virtual patrol prototype: `docker compose up -d`, then open http://localhost:8080
+name: virtual-patrol
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    restart: unless-stopped
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    command: mosquitto -c /mosquitto-no-auth.conf
+    restart: unless-stopped
+
+  cameras:            # 4 simulated CCTV cameras (looping sample clips)
+    image: linuxserver/ffmpeg:latest
+    entrypoint: ["/bin/sh", "/deploy/cameras.sh"]
+    volumes:
+      - ./sim/footage:/footage:ro
+      - ./deploy/cameras.sh:/deploy/cameras.sh:ro
+    depends_on: [mediamtx]
+    restart: unless-stopped
+
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:stable
+    shm_size: "256mb"
+    volumes:
+      - ./deploy/frigate:/config
+    ports:
+      - "8971:8971"   # Frigate's own UI (login shown in `docker compose logs frigate`)
+    depends_on: [mediamtx, mqtt, cameras]
+    restart: unless-stopped
+
+  vpatrol:            # patrol engine + console
+    build: .
+    environment:
+      VP_RTSP_BASE: rtsp://mediamtx:8554
+      VP_MQTT_HOST: mqtt
+      VP_FRIGATE_DIMS: /app/deploy/frigate/dims.json
+    volumes:
+      - vpatrol-data:/app/var
+    ports:
+      - "8080:8080"
+    depends_on: [frigate]
+    restart: unless-stopped
+
+volumes:
+  vpatrol-data:

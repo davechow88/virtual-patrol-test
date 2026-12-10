@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import logging
 from pathlib import Path
 
@@ -24,15 +25,19 @@ def main() -> None:
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     site = load_site(a.config)
+    if os.environ.get("VP_RTSP_BASE"):  # e.g. rtsp://mediamtx:8554 inside Docker Compose
+        site.rtsp_base = os.environ["VP_RTSP_BASE"]
+    mqtt_host = os.environ.get("VP_MQTT_HOST", "localhost")
     data = Path(a.data)
     snaps = data / "snapshots"
     snaps.mkdir(parents=True, exist_ok=True)
     store = Store(data / "patrol.db")
     if a.detector == "frigate":
         from vpatrol.detection.frigate import FrigateDetector
-        det: Detector = FrigateDetector(site)
+        det: Detector = FrigateDetector(site, mqtt_host=mqtt_host,
+                                        dims_file=os.environ.get("VP_FRIGATE_DIMS", "frigate/dims.json"))
     else:
-        det = LiteDetector(site)
+        det = LiteDetector(site, mqtt_host=mqtt_host)
     det.start()
     engine = PatrolEngine(site, det, store, snaps)
     engine.start()

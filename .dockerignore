@@ -1,0 +1,7 @@
+.venv
+var
+frigate
+tests
+docs
+.git
+**/__pycache__

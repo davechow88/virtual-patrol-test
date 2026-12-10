@@ -7,10 +7,34 @@ and writes everything to a tamper-evident audit log. A daily PDF report summaris
 **Internal prototype. Simulated cameras only.** Test footage: Intel IoT DevKit sample videos,
 CC BY 4.0 (see `sim/footage/LICENSE-intel-sample-videos.txt`).
 
-## Run
+## Run it (Windows, Mac or Linux)
 
-    ./run.sh            # console at http://localhost:8080
-    ./run.sh --detector lite   # without Frigate (OpenCV motion + HOG person detector)
+You need **Docker Desktop** (on Windows, with the WSL 2 backend, which is the default) and about
+12 GB of free disk. The first start downloads Frigate (about 8.7 GB).
+
+```
+git clone https://github.com/davechow88/virtual-patrol-test.git
+cd virtual-patrol-test
+docker compose up -d --build
+```
+
+Then open **http://localhost:8080**. The first patrol round starts about 10 seconds after the
+console comes up and repeats every 2 minutes; press **Run patrol now** for an extra one.
+
+| Command | What it does |
+|---|---|
+| `docker compose ps` | Check all 5 services are up |
+| `docker compose logs -f vpatrol` | Watch patrol rounds and alerts |
+| `docker compose down` | Stop everything (patrol history is kept in a Docker volume) |
+| `docker compose down -v` | Stop and wipe patrol history |
+
+Frigate's own UI is at https://localhost:8971; its first-run admin password is printed in
+`docker compose logs frigate`.
+
+### Developing on Linux without Compose
+
+    ./run.sh                    # host networking, console at http://localhost:8080
+    ./run.sh --detector lite    # no Frigate: OpenCV motion + HOG person detector
 
 ## How it fits together
 

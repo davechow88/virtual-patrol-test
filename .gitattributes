@@ -1,0 +1,8 @@
+# Scripts run inside Linux containers: keep LF line endings even on Windows checkouts
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Dockerfile text eol=lf
+*.mp4 binary
+*.png binary
+*.pdf binary
