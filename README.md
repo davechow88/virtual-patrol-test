@@ -59,10 +59,32 @@ sim/footage/*.mp4 --ffmpeg loop--> MediaMTX (rtsp://localhost:8554/camN)
 |---|---|
 | `vpatrol/contracts.py` | Shared types and config schema. Modules talk only through these. |
 | `vpatrol/detection/` | `frigate.py` (default) or `lite.py`. Both give per-camera detections and frames. |
-| `vpatrol/patrol/checks.py` | Pure check logic: `camera_online`, `zone_empty` (persons/vehicles, sustained motion). |
+| `vpatrol/patrol/checks.py` | Pure rule logic: `camera_online`, `zone_empty`, `max_count`, `scene_matches`; rules outside their window are skipped. |
+| `vpatrol/patrol/clock.py` / `scene.py` | Site clock (real or simulated) and reference pictures for `scene_matches`. |
+| `vpatrol/describe/` | Seam for a future AI model that describes each exception (none wired yet). |
 | `vpatrol/patrol/engine.py` | Scheduler, virtual PTZ (preset = crop of the frame; detections ignored while "moving"), dwell, snapshots, de-duplicated alerts. |
 | `vpatrol/store/db.py` | Rounds, checkpoints, alerts, audit log with SHA-256 chain (`/api/audit` verifies it). |
 | `vpatrol/reports/daily.py` | Daily PDF: completion, exceptions with snapshots, acknowledgements, audit integrity. |
+
+## Schedules and rules
+
+Everything lives in `config/site.yaml`:
+
+- **windows**: named time ranges in the site timezone, e.g. `after_hours: {start: "19:00", end: "07:00"}`. A window that crosses midnight belongs to the day it starts (`days:` lists start days).
+- **tours**: `every_seconds` plus `active: [after_hours, sunday]`. A tour only runs on schedule inside one of its windows; "Run patrol now" always runs.
+- **rules per checkpoint**, each optionally limited with `when: late_night`:
+  - `camera_online`
+  - `zone_empty: driveway` with optional `labels: [person]` (default: any person/vehicle, or lasting motion)
+  - `max_count: {zone: driveway, label: car, max: 6}`
+  - `scene_matches: corridor_clear` with `max_change: 0.25`: compares the view with a reference picture (e.g. an escape route that must stay clear).
+
+A rule skipped because its window is closed neither raises nor resolves an exception. A passing rule resolves its open exception.
+
+**Reference pictures**: after first start (and whenever the scene is legitimately rearranged), open the console, check the corridor is clear, and press *Capture now* under Reference pictures. Until then the escape-route rule reports "no reference picture".
+
+**Testing at night during the day**: the clock dropdown in the console header simulates 02:00, 06:30, 14:00 or 21:00 (logged in the audit trail). Set it back to *Real time* when done. With the stack running, `python scripts/verify_scenarios.py` plays the night, late-night and daytime scenarios and checks every rule ran or was skipped as scheduled.
+
+**Updating from the first version**: the old database is migrated automatically. Exceptions raised under the old rule names will not be auto-resolved; acknowledge them once.
 
 ## Checks
 

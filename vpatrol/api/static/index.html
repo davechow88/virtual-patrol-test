@@ -40,6 +40,18 @@
   .badge.ok { background:#1d3b2e; color:var(--ok); } .badge.bad { background:#3b1d20; color:var(--bad); }
   .badge.run { background:#1d2a3b; color:var(--accent); }
   .status-line { padding:8px 10px; border-radius:6px; background:#1d2a3b; margin-bottom:12px; }
+  .clock { font-variant-numeric: tabular-nums; }
+  .sim { background:#3b2f1d; color:var(--warn); }
+  select, input { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .chip { font-size:12px; padding:3px 8px; border-radius:12px; border:1px solid var(--line); color:var(--muted); }
+  .chip.on { border-color:var(--ok); color:var(--ok); background:#1d3b2e; }
+  .tour { padding:8px 0; border-top:1px solid var(--line); }
+  .rules { margin:4px 0 0; padding-left:16px; color:var(--muted); font-size:12px; }
+  .when { color:var(--warn); }
+  .ref { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
+  .ref img { width:96px; height:54px; object-fit:cover; border-radius:4px; background:#000; }
+  .desc { font-style:italic; color:#c9d4ff; margin-top:4px; }
 </style>
 </head>
 <body>
@@ -47,7 +59,12 @@
   <h1>Virtual Patrol Console</h1><span class="site" id="site"></span>
   <span class="spacer"></span>
   <span class="muted" id="audit"></span>
+  <span class="badge clock" id="clock" title="Site time"></span>
+  <select id="clockset" title="Simulate a time of day (for testing schedules)">
+    <option value="">Real time</option><option value="sim" hidden>Simulated</option><option>02:00</option><option>06:30</option><option>14:00</option><option>21:00</option>
+  </select>
   <a class="btn secondary" href="/api/reports/daily.pdf" target="_blank">Daily report (PDF)</a>
+  <select id="tour"></select>
   <button id="run">Run patrol now</button>
 </header>
 <main>
@@ -55,6 +72,10 @@
     <div class="status-line" id="current">Idle: waiting for the next scheduled round.</div>
     <div class="tiles" id="tiles"></div>
     <section class="panel" style="margin-top:16px"><h2>Recent patrol rounds</h2><div id="rounds"></div></section>
+    <section class="panel" style="margin-top:16px"><h2>Schedule</h2><div class="chips" id="windows"></div><div id="tours"></div></section>
+    <section class="panel"><h2>Reference pictures</h2>
+      <div class="muted">Capture when the scene is in its correct state. Patrols flag lasting changes.</div>
+      <div id="refs"></div></section>
   </div>
   <div>
     <section class="panel"><h2>Exceptions <span id="open-count"></span></h2><div id="alerts"></div></section>
@@ -64,11 +85,13 @@
 const $ = (id) => document.getElementById(id);
 const t = (ts) => ts ? new Date(ts * 1000).toLocaleTimeString() : "-";
 let cams = [], tour = null;
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 async function j(url, opts) { const r = await fetch(url, opts); if (!r.ok) throw new Error(r.status); return r.json(); }
 
 async function status() {
   const s = await j("/api/status");
-  $("site").textContent = s.site; tour = s.tours[0]?.id;
+  $("site").textContent = s.site;
+  if (!$("tour").options.length) $("tour").innerHTML = s.tours.map(t => `<option value="${t.id}">${t.name}</option>`).join("");
   if (cams.length !== s.cameras.length) {
     cams = s.cameras;
     $("tiles").innerHTML = cams.map(c => `<div class="tile" id="tile-${c.id}">
@@ -91,14 +114,20 @@ async function alerts() {
   const a = await j("/api/alerts");
   const open = a.filter(x => x.status === "open").length;
   $("open-count").textContent = open ? `(${open} open)` : "";
-  $("alerts").innerHTML = a.slice(0, 15).map(x => `<div class="alert ${x.status === "open" ? "" : "ack"}">
+  const card = x => `<div class="alert ${x.status === "open" ? "" : "ack"}">
     <div class="row"><b>${x.camera} · ${x.check_name}</b><span class="muted">${t(x.created_at)}</span></div>
-    <div>${x.detail}</div>
+    <div>${esc(x.detail)}</div>
+    ${x.description ? `<div class="desc">${esc(x.description)}</div>` : ""}
     ${x.snapshot ? `<img src="/snapshots/${x.snapshot}" alt="snapshot for alert ${x.id}">` : ""}
     <div class="row">${x.status === "open"
       ? `<button onclick="ack(${x.id})">Acknowledge</button>`
-      : `<span class="muted">Acknowledged by ${x.acked_by} at ${t(x.acked_at)}${x.note ? ": " + x.note : ""}</span>`}</div>
-  </div>`).join("") || `<div class="muted">No exceptions.</div>`;
+      : `<span class="muted">${x.status === "resolved" ? "Resolved by a later patrol" : `Acknowledged by ${esc(x.acked_by)} at ${t(x.acked_at)}${x.note ? ": " + esc(x.note) : ""}`}</span>`}</div>
+  </div>`;
+  // open exceptions first; closed ones (resolved or acknowledged) folded away so they don't bury the rest
+  const opened = a.filter(x => x.status === "open"), closed = a.filter(x => x.status !== "open").slice(0, 15);
+  const keep = $("closed-list")?.open ? " open" : "";
+  $("alerts").innerHTML = (opened.map(card).join("") || `<div class="muted">No open exceptions.</div>`)
+    + (closed.length ? `<details id="closed-list"${keep}><summary class="muted">Recently closed (${closed.length})</summary>${closed.map(card).join("")}</details>` : "");
 }
 async function ack(id) {
   const note = prompt("Note for the log (what did you see / do?)", "Checked, no action needed") ?? "";
@@ -111,9 +140,9 @@ async function rounds() {
   $("rounds").innerHTML = r.map(x => {
     const badge = x.status === "running" ? "run" : x.status === "all_clear" ? "ok" : "bad";
     return `<div class="round"><div class="row" style="display:flex;justify-content:space-between">
-      <span>Round ${x.id} · ${x.tour}</span>
+      <span>Round ${x.id} · ${x.tour}${x.site_time ? ` <span class="muted">(site time ${x.site_time})</span>` : ""}</span>
       <span><span class="badge ${badge}">${x.status.replace("_", " ")}</span> <span class="muted">${t(x.started_at)}</span></span></div>
-      <div class="cps">${x.checkpoints.map(c => `<div class="cp ${c.passed ? "" : "fail"}" title="${c.results.map(r => r.detail).join("; ")}">
+      <div class="cps">${x.checkpoints.map(c => `<div class="cp ${c.passed ? "" : "fail"}" title="${c.results.map(r => (r.skipped ? "[skipped] " : r.passed ? "[ok] " : "[FAIL] ") + r.detail).join("\n")}">
         ${c.snapshot ? `<a href="/snapshots/${c.snapshot}" target="_blank"><img src="/snapshots/${c.snapshot}" alt="${c.camera}"></a>` : ""}
         ${c.camera}${c.preset ? "·" + c.preset : ""}</div>`).join("")}</div></div>`;
   }).join("") || `<div class="muted">No rounds yet. The first starts about 10 s after launch.</div>`;
@@ -122,9 +151,44 @@ async function audit() {
   const a = await j("/api/audit?limit=1");
   $("audit").textContent = a.integrity.ok ? `Audit log verified (${a.integrity.checked} entries)` : "AUDIT LOG BROKEN";
 }
-$("run").onclick = async () => { if (tour) { await j(`/api/tours/${tour}/run`, { method: "POST" }); status(); } };
+$("run").onclick = async () => { await j(`/api/tours/${$("tour").value}/run`, { method: "POST" }); status(); };
+$("clockset").onchange = async (e) => {
+  await j("/api/clock", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ simulate: e.target.value || null, by: "operator" }) });
+  schedule();
+};
+async function schedule() {
+  const s = await j("/api/schedule");
+  $("clock").textContent = (s.simulated ? "SIMULATED " : "") + s.site_time;
+  $("clock").className = "badge clock " + (s.simulated ? "sim" : "run");
+  if (document.activeElement !== $("clockset")) {
+    const v = $("clockset").value;
+    if (!s.simulated) $("clockset").value = "";
+    else if (v === "") $("clockset").value = "sim";  // simulated (e.g. set by another console or a script)
+  }
+  $("windows").innerHTML = s.windows.map(w => `<span class="chip ${w.active ? "on" : ""}" title="${w.days.join(", ")}">${w.name} ${w.start}–${w.end}</span>`).join("");
+  $("tours").innerHTML = s.tours.map(t => `<div class="tour">
+    <div style="display:flex;justify-content:space-between"><b>${t.name}</b>
+    <span class="badge ${t.running_now ? "ok" : ""}">${t.running_now ? "on schedule" : "outside its hours"}</span></div>
+    <div class="muted">Every ${Math.round(t.every_seconds / 60 * 10) / 10} min · ${t.active_windows ? "during " + t.active_windows.join(", ") : "always"}${t.running_now && t.next_round_in_s != null ? ` · next in ${t.next_round_in_s}s` : ""}</div>
+    <ul class="rules">${t.checkpoints.map(cp => `<li>${cp.camera}${cp.preset ? "·" + cp.preset : ""}: ${cp.rules.map(r => r.check + (r.when ? ` <span class="when">(${r.when})</span>` : "")).join(", ")}</li>`).join("")}</ul></div>`).join("");
+}
+async function refs() {
+  const r = await j("/api/references");
+  $("refs").innerHTML = r.map(x => `<div class="ref">
+    ${x.captured_at ? `<img src="/api/references/${x.name}.png?t=${x.captured_at}" alt="reference ${x.name}">` : `<div class="muted" style="width:96px">not captured</div>`}
+    <div style="flex:1"><b>${x.name}</b> <span class="muted">${x.camera}${x.preset ? "·" + x.preset : ""}</span><div class="muted">${x.description}</div>
+    ${x.captured_at ? `<div class="muted">captured ${t(x.captured_at)}</div>` : ""}</div>
+    <button class="secondary" onclick="capture('${x.name}')">Capture now</button></div>`).join("");
+}
+async function capture(name) {
+  if (!confirm(`Use the live view as the CORRECT state for "${name}"? Patrols will flag changes from it.`)) return;
+  try { await j(`/api/references/${name}/capture`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: "operator" }) }); }
+  catch (e) { alert("Could not capture: camera has no live video"); }
+  refs();
+}
 async function tick() { try { await status(); refreshImages(); } catch (e) {} }
-async function slow() { try { await Promise.all([alerts(), rounds(), audit()]); } catch (e) {} }
+async function slow() { try { await Promise.all([alerts(), rounds(), audit(), schedule(), refs()]); } catch (e) {} }
 tick(); slow(); setInterval(tick, 1000); setInterval(slow, 3000);
 </script>
 </body>

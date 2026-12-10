@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -22,12 +24,16 @@ from reportlab.platypus import (
 
 from vpatrol.store.db import Store
 
-
-def _t(ts: float | None) -> str:
-    return time.strftime("%d %b %H:%M:%S", time.localtime(ts)) if ts else "-"
+_SGT = ZoneInfo("Asia/Singapore")
 
 
-def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours: float = 24) -> bytes:
+def _t(ts: float | None, tz: ZoneInfo = _SGT) -> str:
+    return datetime.fromtimestamp(ts, tz).strftime("%d %b %H:%M:%S") if ts else "-"
+
+
+def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours: float = 24,
+                       timezone: str = "Asia/Singapore") -> bytes:
+    tz = ZoneInfo(timezone)
     end = time.time()
     start = end - hours * 3600
     rounds = store.rounds_between(start, end)
@@ -43,7 +49,7 @@ def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours
                             topMargin=15 * mm, bottomMargin=15 * mm, title="Virtual patrol report")
     story = [
         Paragraph(f"Virtual Patrol Report: {site_name}", ss["Title"]),
-        Paragraph(f"Period: {_t(start)} to {_t(end)}  ·  PROTOTYPE, simulated cameras", ss["Normal"]),
+        Paragraph(f"Period: {_t(start, tz)} to {_t(end, tz)}  ·  PROTOTYPE, simulated cameras", ss["Normal"]),
         Spacer(1, 6 * mm),
     ]
     summary = [["Rounds completed", str(len(done))],
@@ -72,7 +78,7 @@ def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours
             except Exception:
                 img = "(snapshot unreadable)"
         status = a["status"] + (f"\nby {a['acked_by']}" if a["acked_by"] else "")
-        rows.append([_t(a["created_at"]), a["camera"], a["check_name"],
+        rows.append([_t(a["created_at"], tz), a["camera"], a["check_name"],
                      Paragraph(a["detail"], ss["BodyText"]), status, img])
     if alerts:
         at = Table(rows, colWidths=[24 * mm, 22 * mm, 26 * mm, 40 * mm, 22 * mm, 42 * mm], repeatRows=1)
@@ -82,7 +88,8 @@ def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours
         story.append(at)
     story += [Spacer(1, 6 * mm), Paragraph("Rounds", ss["Heading2"])]
     rr = [["Round", "Tour", "Started", "Finished", "Result"]]
-    rr += [[str(r["id"]), r["tour"], _t(r["started_at"]), _t(r["finished_at"]), r["status"]] for r in rounds[:60]]
+    rr += [[str(r["id"]), r["tour"], _t(r["started_at"], tz), _t(r["finished_at"], tz), r["status"]]
+           for r in rounds[:60]]
     if len(rounds) > 60:
         story.append(Paragraph(f"Showing the latest 60 of {len(rounds)} rounds.", ss["Normal"]))
     rt = Table(rr, repeatRows=1)

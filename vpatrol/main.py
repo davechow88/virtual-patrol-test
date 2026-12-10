@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import argparse
-import os
 import logging
+import os
 from pathlib import Path
 
 import uvicorn

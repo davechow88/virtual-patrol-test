@@ -13,13 +13,13 @@ from vpatrol.contracts import CheckpointResult
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rounds(
-  id INTEGER PRIMARY KEY, tour TEXT, started_at REAL, finished_at REAL, status TEXT);
+  id INTEGER PRIMARY KEY, tour TEXT, started_at REAL, finished_at REAL, status TEXT, site_time TEXT);
 CREATE TABLE IF NOT EXISTS checkpoints(
   id INTEGER PRIMARY KEY, round_id INTEGER, seq INTEGER, camera TEXT, preset TEXT,
   started_at REAL, finished_at REAL, passed INTEGER, results TEXT, snapshot TEXT);
 CREATE TABLE IF NOT EXISTS alerts(
   id INTEGER PRIMARY KEY, created_at REAL, camera TEXT, check_name TEXT, detail TEXT,
-  snapshot TEXT, round_id INTEGER, status TEXT, acked_at REAL, acked_by TEXT, note TEXT);
+  snapshot TEXT, round_id INTEGER, status TEXT, acked_at REAL, acked_by TEXT, note TEXT, description TEXT);
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, at REAL, actor TEXT, action TEXT, data TEXT, prev_hash TEXT, hash TEXT);
 """
@@ -38,6 +38,11 @@ class Store:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
+            # migrate databases created by earlier versions
+            for table, col in (("rounds", "site_time"), ("alerts", "description")):
+                cols = [r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")]
+                if col not in cols:
+                    self._db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
             # rounds cut off by a restart must not stay "running" forever
             stale = self._db.execute("SELECT id FROM rounds WHERE status='running'").fetchall()
             for r in stale:
@@ -80,34 +85,36 @@ class Store:
     def _replay_matches_tables(self, rows: list[sqlite3.Row]) -> str | None:
         """Rebuild rounds/checkpoints/alerts from the audit log and compare with the tables,
         so editing a table row without a matching audit entry is detected."""
-        rounds: dict[int, str] = {}
+        rounds: dict[int, tuple[str, str | None]] = {}
         cps: dict[tuple[int, int], dict[str, Any]] = {}
         alerts: dict[int, dict[str, Any]] = {}
         for r in rows:
             d, a = json.loads(r["data"]), r["action"]
             if a == "round_started":
-                rounds[d["round"]] = "running"
-            elif a == "round_finished":
-                rounds[d["round"]] = d["status"]
+                rounds[d["round"]] = ("running", d.get("site_time"))
+            elif a == "round_finished" and d["round"] in rounds:
+                rounds[d["round"]] = (d["status"], rounds[d["round"]][1])
             elif a == "checkpoint":
                 cps[(d["round"], d["seq"])] = {k: d.get(k) for k in
                                                ("camera", "preset", "passed", "snapshot", "results")}
             elif a == "alert_raised":
                 alerts[d["alert"]] = {"camera": d["camera"], "check_name": d["check"], "detail": d["detail"],
                                       "snapshot": d.get("snapshot"), "round_id": d.get("round"),
-                                      "status": "open", "acked_by": None, "note": None}
+                                      "status": "open", "acked_by": None, "note": None,
+                                      "description": d.get("description")}
             elif a == "alert_acknowledged" and d["alert"] in alerts:
                 alerts[d["alert"]].update(status="acknowledged", acked_by=r["actor"], note=d["note"])
             elif a == "alert_resolved" and d["alert"] in alerts:
                 alerts[d["alert"]]["status"] = "resolved"
         with self._lock:
-            t_rounds = {x["id"]: x["status"] for x in self._db.execute("SELECT id,status FROM rounds")}
+            t_rounds = {x["id"]: (x["status"], x["site_time"])
+                        for x in self._db.execute("SELECT id,status,site_time FROM rounds")}
             t_cps = {(x["round_id"], x["seq"]): {"camera": x["camera"], "preset": x["preset"],
                                                   "passed": bool(x["passed"]), "snapshot": x["snapshot"],
                                                   "results": json.loads(x["results"])}
                      for x in self._db.execute("SELECT * FROM checkpoints")}
             t_alerts = {x["id"]: {k: x[k] for k in ("camera", "check_name", "detail", "snapshot", "round_id",
-                                                    "status", "acked_by", "note")}
+                                                    "status", "acked_by", "note", "description")}
                         for x in self._db.execute("SELECT * FROM alerts")}
         if t_rounds != rounds:
             return "rounds"
@@ -124,12 +131,13 @@ class Store:
         return [dict(r) for r in rows]
 
     # ---- rounds ------------------------------------------------------
-    def start_round(self, tour: str) -> int:
+    def start_round(self, tour: str, site_time: str | None = None) -> int:
         with self._lock:
             cur = self._db.execute(
-                "INSERT INTO rounds(tour,started_at,status) VALUES(?,?,'running')", (tour, time.time()))
+                "INSERT INTO rounds(tour,started_at,status,site_time) VALUES(?,?,'running',?)",
+                (tour, time.time(), site_time))
             rid = int(cur.lastrowid or 0)
-            self._audit_locked("patrol", "round_started", {"round": rid, "tour": tour})
+            self._audit_locked("patrol", "round_started", {"round": rid, "tour": tour, "site_time": site_time})
         return rid
 
     def finish_round(self, rid: int, status: str) -> None:
@@ -183,15 +191,17 @@ class Store:
                 self._db.execute("UPDATE alerts SET status='resolved' WHERE id=?", (aid,))
                 self._audit_locked("patrol", "alert_resolved", {"alert": aid, "round": round_id})
 
-    def raise_alert(self, camera: str, check: str, detail: str, snapshot: str | None, round_id: int) -> int:
+    def raise_alert(self, camera: str, check: str, detail: str, snapshot: str | None, round_id: int,
+                    description: str | None = None) -> int:
         with self._lock:
             cur = self._db.execute(
-                "INSERT INTO alerts(created_at,camera,check_name,detail,snapshot,round_id,status)"
-                " VALUES(?,?,?,?,?,?,'open')", (time.time(), camera, check, detail, snapshot, round_id))
+                "INSERT INTO alerts(created_at,camera,check_name,detail,snapshot,round_id,status,description)"
+                " VALUES(?,?,?,?,?,?,'open',?)",
+                (time.time(), camera, check, detail, snapshot, round_id, description))
             aid = int(cur.lastrowid or 0)
             self._audit_locked("patrol", "alert_raised",
                                {"alert": aid, "camera": camera, "check": check, "detail": detail,
-                                "snapshot": snapshot, "round": round_id})
+                                "snapshot": snapshot, "round": round_id, "description": description})
         return aid
 
     def ack_alert(self, aid: int, by: str, note: str) -> str:

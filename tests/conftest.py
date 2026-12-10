@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def site():
-    return load_site(ROOT / "config" / "site.yaml")
+    return load_site(ROOT / "tests" / "site_test.yaml")  # fixed: tests must not change with the demo site
 
 
 class FakeDetector:

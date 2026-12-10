@@ -1,6 +1,7 @@
 """HTTP API + operator console."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import cv2
@@ -9,13 +10,22 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from vpatrol.contracts import SiteCfg
+from vpatrol.contracts import SiteCfg, check_name
 from vpatrol.detection.base import Detector
 from vpatrol.patrol.engine import PatrolEngine, render_view
 from vpatrol.reports.daily import build_daily_report
 from vpatrol.store.db import Store
 
 STATIC = Path(__file__).parent / "static"
+
+
+class ClockBody(BaseModel):
+    simulate: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # None = real time
+    by: str = Field(default="operator", min_length=1, max_length=64, pattern=r"\S")
+
+
+class CaptureBody(BaseModel):
+    by: str = Field(default="operator", min_length=1, max_length=64, pattern=r"\S")
 
 
 class AckBody(BaseModel):
@@ -44,6 +54,57 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
                 "tours": [{"id": t.id, "name": t.name, "every_seconds": t.every_seconds} for t in site.tours],
                 "open_alerts": len(store.alerts("open"))}
 
+    @app.get("/api/schedule")
+    def schedule() -> dict[str, object]:
+        clock = engine.clock
+        now = clock.now()
+        active = clock.active_windows(now)
+        tours = []
+        for t in site.tours:
+            due = engine.next_due.get(t.id)
+            tours.append({
+                "id": t.id, "name": t.name, "every_seconds": t.every_seconds, "active_windows": t.active,
+                "running_now": engine.tour_active(t),
+                "next_round_in_s": max(0, round(due - time.time())) if due else None,
+                "checkpoints": [{"camera": cp.camera, "preset": cp.preset,
+                                 "rules": [{"check": check_name(c),
+                                            "when": None if isinstance(c, str) else c.when} for c in cp.checks]}
+                                for cp in t.checkpoints]})
+        return {"site_time": now.strftime("%a %d %b %H:%M:%S"), "timezone": site.timezone,
+                "simulated": clock.simulated,
+                "windows": [{"name": n, "start": w.start, "end": w.end, "days": w.days, "active": n in active}
+                            for n, w in site.windows.items()],
+                "tours": tours}
+
+    @app.post("/api/clock")
+    def set_clock(body: ClockBody) -> dict[str, object]:
+        engine.clock.simulate(body.simulate)
+        store.audit(body.by.strip(), "clock_simulated" if body.simulate else "clock_real", {"time": body.simulate})
+        return {"simulated": engine.clock.simulated, "site_time": engine.clock.now().strftime("%a %H:%M")}
+
+    @app.get("/api/references")
+    def references() -> list[dict[str, object]]:
+        return engine.refs.status()
+
+    @app.get("/api/references/{name}.png")
+    def reference_image(name: str) -> FileResponse:
+        if name not in site.references or not engine.refs.path(name).is_file():
+            raise HTTPException(404, "no such reference picture")
+        return FileResponse(engine.refs.path(name), headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/references/{name}/capture")
+    def capture_reference(name: str, body: CaptureBody) -> dict[str, object]:
+        ref = site.references.get(name)
+        if ref is None:
+            raise HTTPException(404, "unknown reference")
+        frame = det.frame(ref.camera)
+        if frame is None or not det.state(ref.camera).online:
+            raise HTTPException(503, "no live video from that camera")
+        engine.refs.capture(name, frame)
+        store.audit(body.by.strip(), "reference_captured", {"reference": name, "camera": ref.camera,
+                                                             "preset": ref.preset})
+        return {"status": "captured", "captured_at": engine.refs.captured_at(name)}
+
     @app.get("/api/cameras/{cam}/live.jpg")
     def live(cam: str) -> Response:
         try:
@@ -53,7 +114,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         frame = det.frame(cam)
         if frame is None:
             raise HTTPException(503, "no video")
-        ok, jpg = cv2.imencode(".jpg", render_view(frame, None, det.state(cam)))
+        ok, jpg = cv2.imencode(".jpg", render_view(frame, None, det.state(cam), site.timezone))
         return Response(jpg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/rounds")
@@ -88,7 +149,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
 
     @app.get("/api/reports/daily.pdf")
     def report(hours: float = Query(24, gt=0, le=24 * 31, allow_inf_nan=False)) -> Response:
-        pdf = build_daily_report(store, site.site, snap_dir, hours)
+        pdf = build_daily_report(store, site.site, snap_dir, hours, site.timezone)
         return Response(pdf, media_type="application/pdf",
                         headers={"Content-Disposition": "inline; filename=patrol-report.pdf"})
 

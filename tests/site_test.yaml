@@ -1,0 +1,33 @@
+site: "Demo Site (simulated)"
+rtsp_base: "rtsp://localhost:8554"
+cameras:
+  - id: cam1
+    name: Lobby
+    zones: { lobby_floor: [[0.0, 0.45], [1.0, 0.45], [1.0, 1.0], [0.0, 1.0]] }
+  - id: cam2
+    name: Carpark
+    zones: { driveway: [[0.0, 0.3], [1.0, 0.3], [1.0, 1.0], [0.0, 1.0]] }
+  - id: cam3
+    name: Corridor
+    zones: { corridor: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] }
+  - id: cam4
+    name: Perimeter (virtual PTZ)
+    ptz_presets:
+      left:   [0.0, 0.0, 0.55, 1.0]
+      centre: [0.22, 0.0, 0.78, 1.0]
+      right:  [0.45, 0.0, 1.0, 1.0]
+    zones: { fence_line: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] }
+
+tours:
+  - id: night_round
+    name: Night patrol round
+    every_seconds: 120          # demo: a round every 2 minutes
+    checkpoints:
+      - { camera: cam1, dwell_seconds: 4, checks: [camera_online, { zone_empty: lobby_floor }] }
+      - { camera: cam2, dwell_seconds: 4, checks: [camera_online, { zone_empty: driveway }] }
+      - { camera: cam3, dwell_seconds: 4, checks: [camera_online, { zone_empty: corridor }] }
+      - { camera: cam4, preset: left,   dwell_seconds: 3, checks: [camera_online, { zone_empty: fence_line }] }
+      - { camera: cam4, preset: right,  dwell_seconds: 3, checks: [camera_online, { zone_empty: fence_line }] }
+
+alerts:
+  cooldown_seconds: 300         # one open alert per camera+check at a time

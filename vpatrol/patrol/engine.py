@@ -5,7 +5,9 @@ import logging
 import queue
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import cv2
 import numpy as np
@@ -14,11 +16,15 @@ from vpatrol.contracts import (
     CameraState,
     CheckpointCfg,
     CheckpointResult,
+    SceneMatches,
     SiteCfg,
     TourCfg,
 )
+from vpatrol.describe.base import Describer, NullDescriber
 from vpatrol.detection.base import Detector
 from vpatrol.patrol.checks import evaluate, to_view
+from vpatrol.patrol.clock import SiteClock
+from vpatrol.patrol.scene import References
 from vpatrol.store.db import Store
 
 log = logging.getLogger("patrol")
@@ -28,10 +34,15 @@ SAMPLE_EVERY_S = 0.5
 
 class PatrolEngine:
     def __init__(self, site: SiteCfg, detector: Detector, store: Store, snap_dir: str | Path,
-                 time_scale: float = 1.0):
+                 time_scale: float = 1.0, clock: SiteClock | None = None, refs: References | None = None,
+                 describer: Describer | None = None):
         self.site, self.det, self.store = site, detector, store
         self.snap_dir = Path(snap_dir)
         self.snap_dir.mkdir(parents=True, exist_ok=True)
+        self.clock = clock or SiteClock(site)
+        self.refs = refs or References(site, self.snap_dir.parent / "references")
+        self.describer: Describer = describer or NullDescriber()
+        self.next_due: dict[str, float] = {}
         self.scale = time_scale
         self._manual: queue.Queue[str] = queue.Queue()
         self._stop = threading.Event()
@@ -55,7 +66,8 @@ class PatrolEngine:
         raise KeyError(tour_id)
 
     def _loop(self) -> None:
-        due = {t.id: time.time() + 10 for t in self.site.tours}  # first round shortly after start
+        due = self.next_due
+        due.update({t.id: time.time() + 10 for t in self.site.tours})  # first round shortly after start
         while not self._stop.is_set():
             try:
                 tour_id = self._manual.get(timeout=1)
@@ -66,9 +78,14 @@ class PatrolEngine:
                 continue
             now = time.time()
             for t in self.site.tours:
-                if now >= due[t.id]:
+                # outside its windows a tour stays due, so it runs as soon as a window opens
+                if now >= due[t.id] and self.tour_active(t):
                     due[t.id] = now + t.every_seconds
                     self._safe_round(t)
+
+    def tour_active(self, tour: TourCfg) -> bool:
+        """Scheduled rounds only run inside the tour's windows. Manual rounds always run."""
+        return tour.active is None or bool(set(tour.active) & self.clock.active_windows())
 
     def _safe_round(self, tour: TourCfg) -> None:
         """A failing round must never stop the patrol schedule."""
@@ -78,7 +95,8 @@ class PatrolEngine:
             log.exception("round of %s failed; schedule continues", tour.id)
 
     def run_round(self, tour: TourCfg) -> int:
-        rid = self.store.start_round(tour.id)
+        site_time = self.clock.now().strftime("%a %H:%M") + (" (simulated)" if self.clock.simulated else "")
+        rid = self.store.start_round(tour.id, site_time)
         log.info("round %s (%s) started", rid, tour.id)
         failures = 0
         status = "error"
@@ -100,16 +118,28 @@ class PatrolEngine:
     def run_checkpoint(self, rid: int, seq: int, cp: CheckpointCfg) -> CheckpointResult:
         cam = self.site.camera(cp.camera)
         started = time.time()
+        active = self.clock.active_windows()  # rules are judged by the site time when the checkpoint starts
+        scene_refs = [c.scene_matches for c in cp.checks if isinstance(c, SceneMatches)]
         if cp.preset:
             time.sleep(PTZ_SETTLE_S * self.scale)  # "moving" — samples discarded
         samples: list[CameraState] = []
+        frames: list[np.ndarray] = []
         end = time.time() + cp.dwell_seconds * self.scale
         while True:
             samples.append(self.det.state(cp.camera))
+            if scene_refs:
+                f = self.det.frame(cp.camera)
+                if f is not None:
+                    frames.append(f)
             if time.time() >= end:
                 break
             time.sleep(SAMPLE_EVERY_S * self.scale)
-        results = evaluate(cp.checks, samples, cam, cp.preset)
+        scores: dict[str, float | None] = {}
+        for ref in scene_refs:
+            # lowest difference across the dwell: someone walking past is ignored, a lasting change is not
+            vals = [v for v in (self.refs.score(ref, f) for f in frames) if v is not None]
+            scores[ref] = min(vals) if vals else None
+        results = evaluate(cp.checks, samples, cam, cp.preset, active, scores)
         # draw the sample with the most objects, so the snapshot shows what triggered the alert
         evidence = max(samples, key=lambda s: sum(d.label != "motion" for d in s.detections))
         snap = self._snapshot(rid, seq, cp, evidence)
@@ -122,7 +152,7 @@ class PatrolEngine:
         if frame is None:
             return None
         view = self.site.camera(cp.camera).ptz_presets.get(cp.preset) if cp.preset else None
-        img = render_view(frame, view, st)
+        img = render_view(frame, view, st, self.site.timezone)
         name = f"r{rid:05d}_{seq:02d}_{cp.camera}{'_' + cp.preset if cp.preset else ''}.jpg"
         cv2.imwrite(str(self.snap_dir / name), img)
         return name
@@ -132,17 +162,25 @@ class PatrolEngine:
         new intrusion raises a fresh alert; a still-failing check never duplicates it."""
         key_cam = f"{res.camera}:{res.preset}" if res.preset else res.camera
         for r in res.results:
+            if r.skipped:
+                continue  # not judged this time: neither raises nor clears anything
             if r.passed:
                 self.store.resolve_alerts(key_cam, r.check, rid)
                 continue
             if self.store.open_alert_exists(key_cam, r.check):
                 continue
-            self.store.raise_alert(key_cam, r.check, r.detail, res.snapshot, rid)
+            desc = None
+            if res.snapshot:
+                try:
+                    desc = self.describer.describe(self.snap_dir / res.snapshot, f"{key_cam}: {r.detail}")
+                except Exception:
+                    log.exception("describer failed; alert raised without a description")
+            self.store.raise_alert(key_cam, r.check, r.detail, res.snapshot, rid, desc)
             log.warning("ALERT %s %s: %s", key_cam, r.check, r.detail)
 
 
 def render_view(frame: np.ndarray, view: tuple[float, float, float, float] | None,
-                st: CameraState | None) -> np.ndarray:
+                st: CameraState | None, tz: str = "Asia/Singapore") -> np.ndarray:
     h, w = frame.shape[:2]
     if view is not None:
         x1, y1, x2, y2 = int(view[0] * w), int(view[1] * h), int(view[2] * w), int(view[3] * h)
@@ -159,6 +197,7 @@ def render_view(frame: np.ndarray, view: tuple[float, float, float, float] | Non
         cv2.putText(img, d.label, (int(b[0] * iw), max(12, int(b[1] * ih) - 4)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, colour, 1)
     ts = st.last_frame_at if st and st.last_frame_at else time.time()  # stamp = when the frame was seen
-    cv2.putText(img, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)), (8, ih - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+    stamp = datetime.fromtimestamp(ts, ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M:%S")
+    cv2.putText(img, stamp, (8, ih - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                 (255, 255, 255), 1)
     return img
