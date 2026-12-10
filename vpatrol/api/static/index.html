@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Virtual Patrol Console (prototype)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#11151c; --panel:#1a2029; --line:#2a3240; --text:#e6e9ee; --muted:#8b95a5;
+          --ok:#3fb27f; --bad:#e5484d; --warn:#f0a020; --accent:#4c8dff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 Inter, system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header .site { color:var(--muted); }
+  header .spacer { flex:1; }
+  button, .btn { background:var(--accent); color:#fff; border:0; border-radius:6px; padding:7px 12px;
+                 font:inherit; cursor:pointer; text-decoration:none; }
+  button.secondary, .btn.secondary { background:transparent; border:1px solid var(--line); color:var(--text); }
+  main { display:grid; grid-template-columns: 1fr 380px; gap:16px; padding:16px 20px; }
+  .tiles { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .tile.active { outline:2px solid var(--accent); }
+  .tile img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; background:#000; }
+  .tile .meta { display:flex; justify-content:space-between; padding:8px 10px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .on { background:var(--ok); } .off { background:var(--bad); }
+  section.panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:16px; }
+  section.panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 10px; }
+  .alert { border-left:3px solid var(--bad); padding:8px 10px; background:#221a1d; border-radius:4px; margin-bottom:8px; }
+  .alert.ack { border-color:var(--muted); background:transparent; opacity:.7; }
+  .alert img { width:100%; border-radius:4px; margin:6px 0; }
+  .alert .row { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+  .muted { color:var(--muted); font-size:12px; }
+  .round { padding:8px 0; border-bottom:1px solid var(--line); }
+  .cps { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+  .cp { width:64px; text-align:center; font-size:11px; color:var(--muted); }
+  .cp img { width:64px; height:36px; object-fit:cover; border-radius:3px; border:2px solid var(--ok); display:block; }
+  .cp.fail img { border-color:var(--bad); }
+  .badge { font-size:11px; padding:2px 6px; border-radius:10px; }
+  .badge.ok { background:#1d3b2e; color:var(--ok); } .badge.bad { background:#3b1d20; color:var(--bad); }
+  .badge.run { background:#1d2a3b; color:var(--accent); }
+  .status-line { padding:8px 10px; border-radius:6px; background:#1d2a3b; margin-bottom:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Virtual Patrol Console</h1><span class="site" id="site"></span>
+  <span class="spacer"></span>
+  <span class="muted" id="audit"></span>
+  <a class="btn secondary" href="/api/reports/daily.pdf" target="_blank">Daily report (PDF)</a>
+  <button id="run">Run patrol now</button>
+</header>
+<main>
+  <div>
+    <div class="status-line" id="current">Idle: waiting for the next scheduled round.</div>
+    <div class="tiles" id="tiles"></div>
+    <section class="panel" style="margin-top:16px"><h2>Recent patrol rounds</h2><div id="rounds"></div></section>
+  </div>
+  <div>
+    <section class="panel"><h2>Exceptions <span id="open-count"></span></h2><div id="alerts"></div></section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const t = (ts) => ts ? new Date(ts * 1000).toLocaleTimeString() : "-";
+let cams = [], tour = null;
+async function j(url, opts) { const r = await fetch(url, opts); if (!r.ok) throw new Error(r.status); return r.json(); }
+
+async function status() {
+  const s = await j("/api/status");
+  $("site").textContent = s.site; tour = s.tours[0]?.id;
+  if (cams.length !== s.cameras.length) {
+    cams = s.cameras;
+    $("tiles").innerHTML = cams.map(c => `<div class="tile" id="tile-${c.id}">
+      <img id="img-${c.id}" alt="${c.name} live view">
+      <div class="meta"><span><span class="dot" id="dot-${c.id}"></span>${c.name} <span class="muted">${c.id}</span></span>
+      <span class="muted" id="det-${c.id}"></span></div></div>`).join("");
+  }
+  for (const c of s.cameras) {
+    $("dot-" + c.id).className = "dot " + (c.online ? "on" : "off");
+    $("det-" + c.id).textContent = c.online ? `${c.objects} object(s)` : "NO VIDEO";
+    $("tile-" + c.id).classList.toggle("active", s.current?.camera === c.id);
+  }
+  $("current").textContent = s.current
+    ? `Patrolling: round ${s.current.round} · checkpoint ${s.current.seq + 1} · ${s.current.camera}${s.current.preset ? " (preset " + s.current.preset + ")" : ""}`
+    : "Idle: waiting for the next scheduled round.";
+}
+function refreshImages() { for (const c of cams) $("img-" + c.id).src = `/api/cameras/${c.id}/live.jpg?t=${Date.now()}`; }
+
+async function alerts() {
+  const a = await j("/api/alerts");
+  const open = a.filter(x => x.status === "open").length;
+  $("open-count").textContent = open ? `(${open} open)` : "";
+  $("alerts").innerHTML = a.slice(0, 15).map(x => `<div class="alert ${x.status === "open" ? "" : "ack"}">
+    <div class="row"><b>${x.camera} · ${x.check_name}</b><span class="muted">${t(x.created_at)}</span></div>
+    <div>${x.detail}</div>
+    ${x.snapshot ? `<img src="/snapshots/${x.snapshot}" alt="snapshot for alert ${x.id}">` : ""}
+    <div class="row">${x.status === "open"
+      ? `<button onclick="ack(${x.id})">Acknowledge</button>`
+      : `<span class="muted">Acknowledged by ${x.acked_by} at ${t(x.acked_at)}${x.note ? ": " + x.note : ""}</span>`}</div>
+  </div>`).join("") || `<div class="muted">No exceptions.</div>`;
+}
+async function ack(id) {
+  const note = prompt("Note for the log (what did you see / do?)", "Checked, no action needed") ?? "";
+  await j(`/api/alerts/${id}/ack`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ by: "operator", note }) });
+  alerts(); audit();
+}
+async function rounds() {
+  const r = await j("/api/rounds?limit=8");
+  $("rounds").innerHTML = r.map(x => {
+    const badge = x.status === "running" ? "run" : x.status === "all_clear" ? "ok" : "bad";
+    return `<div class="round"><div class="row" style="display:flex;justify-content:space-between">
+      <span>Round ${x.id} · ${x.tour}</span>
+      <span><span class="badge ${badge}">${x.status.replace("_", " ")}</span> <span class="muted">${t(x.started_at)}</span></span></div>
+      <div class="cps">${x.checkpoints.map(c => `<div class="cp ${c.passed ? "" : "fail"}" title="${c.results.map(r => r.detail).join("; ")}">
+        ${c.snapshot ? `<a href="/snapshots/${c.snapshot}" target="_blank"><img src="/snapshots/${c.snapshot}" alt="${c.camera}"></a>` : ""}
+        ${c.camera}${c.preset ? "·" + c.preset : ""}</div>`).join("")}</div></div>`;
+  }).join("") || `<div class="muted">No rounds yet. The first starts about 10 s after launch.</div>`;
+}
+async function audit() {
+  const a = await j("/api/audit?limit=1");
+  $("audit").textContent = a.integrity.ok ? `Audit log verified (${a.integrity.checked} entries)` : "AUDIT LOG BROKEN";
+}
+$("run").onclick = async () => { if (tour) { await j(`/api/tours/${tour}/run`, { method: "POST" }); status(); } };
+async function tick() { try { await status(); refreshImages(); } catch (e) {} }
+async function slow() { try { await Promise.all([alerts(), rounds(), audit()]); } catch (e) {} }
+tick(); slow(); setInterval(tick, 1000); setInterval(slow, 3000);
+</script>
+</body>
+</html>

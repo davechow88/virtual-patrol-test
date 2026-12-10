@@ -1,0 +1,93 @@
+mqtt:
+  host: 127.0.0.1
+  port: 1883
+detectors:
+  cpu1:
+    type: cpu
+    num_threads: 3
+cameras:
+  cam1:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/cam1
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    objects:
+      track:
+        - person
+        - car
+        - bicycle
+    snapshots:
+      enabled: true
+    record:
+      enabled: false
+  cam2:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/cam2
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    objects:
+      track:
+        - person
+        - car
+        - bicycle
+    snapshots:
+      enabled: true
+    record:
+      enabled: false
+  cam3:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/cam3
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: true
+      width: 768
+      height: 432
+      fps: 5
+    objects:
+      track:
+        - person
+        - car
+        - bicycle
+    snapshots:
+      enabled: true
+    record:
+      enabled: false
+  cam4:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/cam4
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: true
+      width: 720
+      height: 404
+      fps: 5
+    objects:
+      track:
+        - person
+        - car
+        - bicycle
+    snapshots:
+      enabled: true
+    record:
+      enabled: false
+version: 0.18-0

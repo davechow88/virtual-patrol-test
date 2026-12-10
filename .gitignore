@@ -1,0 +1,11 @@
+.venv/
+var/
+__pycache__/
+*.pyc
+frigate/*.db*
+frigate/model_cache/
+frigate/backup*
+frigate/go2rtc_homekit.yml
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/

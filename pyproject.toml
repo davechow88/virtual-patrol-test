@@ -1,0 +1,23 @@
+[project]
+name = "vpatrol"
+version = "0.1.0"
+description = "Virtual patrol prototype: scheduled camera patrol rounds, exceptions, audit log, daily report"
+requires-python = ">=3.11"
+dependencies = ["opencv-python-headless<5", "numpy", "paho-mqtt>=2", "fastapi", "uvicorn[standard]",
+                "pydantic>=2", "pyyaml", "reportlab", "httpx"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "mypy", "types-PyYAML"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.mypy]
+ignore_missing_imports = true
