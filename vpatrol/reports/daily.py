@@ -10,6 +10,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import (
     Image,
     Paragraph,
@@ -57,12 +58,19 @@ def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours
     story += [t, Spacer(1, 6 * mm), Paragraph("Exceptions", ss["Heading2"])]
     if not alerts:
         story.append(Paragraph("No exceptions in this period.", ss["Normal"]))
+    elif len(alerts) > 40:
+        story.append(Paragraph(f"Showing the latest 40 of {len(alerts)} exceptions. "
+                               "The full list is in the console and audit log.", ss["Normal"]))
     rows = [["Time", "Camera", "Check", "Detail", "Status", "Snapshot"]]
     for a in alerts[:40]:
         img: Any = "-"
         p = Path(snap_dir) / (a["snapshot"] or "")
-        if a["snapshot"] and p.exists():
-            img = Image(str(p), width=40 * mm, height=24 * mm)
+        if a["snapshot"] and p.is_file():
+            try:
+                ImageReader(str(p)).getSize()  # corrupt/empty files must not break the whole report
+                img = Image(str(p), width=40 * mm, height=24 * mm)
+            except Exception:
+                img = "(snapshot unreadable)"
         status = a["status"] + (f"\nby {a['acked_by']}" if a["acked_by"] else "")
         rows.append([_t(a["created_at"]), a["camera"], a["check_name"],
                      Paragraph(a["detail"], ss["BodyText"]), status, img])
@@ -75,6 +83,8 @@ def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours
     story += [Spacer(1, 6 * mm), Paragraph("Rounds", ss["Heading2"])]
     rr = [["Round", "Tour", "Started", "Finished", "Result"]]
     rr += [[str(r["id"]), r["tour"], _t(r["started_at"]), _t(r["finished_at"]), r["status"]] for r in rounds[:60]]
+    if len(rounds) > 60:
+        story.append(Paragraph(f"Showing the latest 60 of {len(rounds)} rounds.", ss["Normal"]))
     rt = Table(rr, repeatRows=1)
     rt.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
                             ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey), ("FONTSIZE", (0, 0), (-1, -1), 8)]))

@@ -19,7 +19,8 @@ def test_audit_chain_detects_tampering(tmp_path):
 def test_alert_ack_is_once_only_and_logged(tmp_path):
     s = Store(tmp_path / "p.db")
     aid = s.raise_alert("cam1", "c", "d", None, 1)
-    assert s.ack_alert(aid, "alice", "checked")
-    assert not s.ack_alert(aid, "bob", "again")
+    assert s.ack_alert(aid, "alice", "checked") == "ok"
+    assert s.ack_alert(aid, "bob", "again") == "not_open"
+    assert s.ack_alert(999, "bob", "x") == "not_found"
     assert s.alerts()[0]["acked_by"] == "alice"
     assert any(e["action"] == "alert_acknowledged" for e in s.audit_log())

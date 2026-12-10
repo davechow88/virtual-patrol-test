@@ -58,30 +58,42 @@ class PatrolEngine:
         due = {t.id: time.time() + 10 for t in self.site.tours}  # first round shortly after start
         while not self._stop.is_set():
             try:
-                self.run_round(self._tour(self._manual.get(timeout=1)))
-                continue
+                tour_id = self._manual.get(timeout=1)
             except queue.Empty:
-                pass
+                tour_id = None
+            if tour_id is not None:
+                self._safe_round(self._tour(tour_id))
+                continue
             now = time.time()
             for t in self.site.tours:
                 if now >= due[t.id]:
                     due[t.id] = now + t.every_seconds
-                    self.run_round(t)
+                    self._safe_round(t)
+
+    def _safe_round(self, tour: TourCfg) -> None:
+        """A failing round must never stop the patrol schedule."""
+        try:
+            self.run_round(tour)
+        except Exception:
+            log.exception("round of %s failed; schedule continues", tour.id)
 
     def run_round(self, tour: TourCfg) -> int:
         rid = self.store.start_round(tour.id)
         log.info("round %s (%s) started", rid, tour.id)
         failures = 0
-        for seq, cp in enumerate(tour.checkpoints):
-            self.current = {"round": rid, "tour": tour.id, "seq": seq, "camera": cp.camera,
-                            "preset": cp.preset}
-            res = self.run_checkpoint(rid, seq, cp)
-            self.store.add_checkpoint(res)
-            if not res.passed:
-                failures += 1
-                self._alert(rid, res)
-        self.current = None
-        self.store.finish_round(rid, "exceptions" if failures else "all_clear")
+        status = "error"
+        try:
+            for seq, cp in enumerate(tour.checkpoints):
+                self.current = {"round": rid, "tour": tour.id, "seq": seq, "camera": cp.camera,
+                                "preset": cp.preset}
+                res = self.run_checkpoint(rid, seq, cp)
+                self.store.add_checkpoint(res)
+                self._update_alerts(rid, res)
+                failures += not res.passed
+            status = "exceptions" if failures else "all_clear"
+        finally:
+            self.current = None
+            self.store.finish_round(rid, status)
         log.info("round %s finished: %d exception(s)", rid, failures)
         return rid
 
@@ -98,7 +110,9 @@ class PatrolEngine:
                 break
             time.sleep(SAMPLE_EVERY_S * self.scale)
         results = evaluate(cp.checks, samples, cam, cp.preset)
-        snap = self._snapshot(rid, seq, cp, samples[-1])
+        # draw the sample with the most objects, so the snapshot shows what triggered the alert
+        evidence = max(samples, key=lambda s: sum(d.label != "motion" for d in s.detections))
+        snap = self._snapshot(rid, seq, cp, evidence)
         return CheckpointResult(round_id=rid, seq=seq, camera=cp.camera, preset=cp.preset,
                                 started_at=started, finished_at=time.time(),
                                 passed=all(r.passed for r in results), results=results, snapshot=snap)
@@ -113,14 +127,16 @@ class PatrolEngine:
         cv2.imwrite(str(self.snap_dir / name), img)
         return name
 
-    def _alert(self, rid: int, res: CheckpointResult) -> None:
-        since = time.time() - self.site.alerts.cooldown_seconds
+    def _update_alerts(self, rid: int, res: CheckpointResult) -> None:
+        """One open alert per camera/view + check. A passing check auto-resolves it, so a later
+        new intrusion raises a fresh alert; a still-failing check never duplicates it."""
+        key_cam = f"{res.camera}:{res.preset}" if res.preset else res.camera
         for r in res.results:
             if r.passed:
+                self.store.resolve_alerts(key_cam, r.check, rid)
                 continue
-            key_cam = f"{res.camera}:{res.preset}" if res.preset else res.camera
-            if self.store.open_alert_exists(key_cam, r.check, since):
-                continue  # de-duplicate: one open alert per camera/view + check within cooldown
+            if self.store.open_alert_exists(key_cam, r.check):
+                continue
             self.store.raise_alert(key_cam, r.check, r.detail, res.snapshot, rid)
             log.warning("ALERT %s %s: %s", key_cam, r.check, r.detail)
 
@@ -142,6 +158,7 @@ def render_view(frame: np.ndarray, view: tuple[float, float, float, float] | Non
         cv2.rectangle(img, (int(b[0] * iw), int(b[1] * ih)), (int(b[2] * iw), int(b[3] * ih)), colour, 2)
         cv2.putText(img, d.label, (int(b[0] * iw), max(12, int(b[1] * ih) - 4)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, colour, 1)
-    cv2.putText(img, time.strftime("%Y-%m-%d %H:%M:%S"), (8, ih - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+    ts = st.last_frame_at if st and st.last_frame_at else time.time()  # stamp = when the frame was seen
+    cv2.putText(img, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)), (8, ih - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                 (255, 255, 255), 1)
     return img

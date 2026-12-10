@@ -28,6 +28,7 @@ class FrigateDetector:
         self._client.on_message = self._on_message
         self._client.on_connect = self._on_connect
         self._host = mqtt_host
+        self._frigate_up = False  # from Frigate's retained frigate/available topic
 
     def start(self) -> None:
         for w in self._frames.values():
@@ -56,7 +57,11 @@ class FrigateDetector:
             self._objs[cam][oid] = (det, time.time())
 
     def _on_connect(self, client: mqtt.Client, *_: object) -> None:
-        client.subscribe([("frigate/events", 0), ("frigate/+/+", 0)])
+        client.subscribe([("frigate/events", 0), ("frigate/+/+", 0), ("frigate/available", 0)])
+
+    def pipeline_ok(self) -> bool:
+        """Detections are only trustworthy while MQTT is connected and Frigate says it is online."""
+        return self._client.is_connected() and self._frigate_up
 
     def handle_count(self, camera: str, label: str, count: int) -> None:  # public for tests
         """Frigate's live per-label count. Zero means every tracked object of that label has left."""
@@ -69,6 +74,9 @@ class FrigateDetector:
 
     def _on_message(self, _c: object, _u: object, msg: mqtt.MQTTMessage) -> None:
         try:
+            if msg.topic == "frigate/available":
+                self._frigate_up = msg.payload == b"online"
+                return
             parts = msg.topic.split("/")
             if len(parts) == 3 and parts[2] not in ("events",) and msg.payload.isdigit():
                 self.handle_count(parts[1], parts[2], int(msg.payload))
@@ -83,7 +91,7 @@ class FrigateDetector:
         w = self._frames[camera]
         with w.lock:
             last = w.last_frame_at
-        online = last is not None and time.time() - last < OFFLINE_AFTER_S
+        online = last is not None and time.time() - last < OFFLINE_AFTER_S and self.pipeline_ok()
         now = time.time()
         with self._lock:
             objs = self._objs[camera]
@@ -93,6 +101,4 @@ class FrigateDetector:
         return CameraState(camera=camera, online=online, last_frame_at=last, detections=dets if online else [])
 
     def frame(self, camera: str) -> np.ndarray | None:
-        w = self._frames[camera]
-        with w.lock:
-            return None if w.latest is None else w.latest.copy()
+        return self._frames[camera].fresh_frame()

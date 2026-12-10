@@ -4,10 +4,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import cv2
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from vpatrol.contracts import SiteCfg
 from vpatrol.detection.base import Detector
@@ -19,7 +19,7 @@ STATIC = Path(__file__).parent / "static"
 
 
 class AckBody(BaseModel):
-    by: str = "operator"
+    by: str = Field(default="operator", min_length=1, max_length=64, pattern=r"\S")
     note: str = ""
 
 
@@ -57,7 +57,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         return Response(jpg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/rounds")
-    def rounds(limit: int = 20) -> list[dict[str, object]]:
+    def rounds(limit: int = Query(20, ge=1, le=500)) -> list[dict[str, object]]:
         return store.rounds(limit)
 
     @app.post("/api/tours/{tour_id}/run")
@@ -75,16 +75,19 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
 
     @app.post("/api/alerts/{aid}/ack")
     def ack(aid: int, body: AckBody) -> dict[str, str]:
-        if not store.ack_alert(aid, body.by, body.note):
-            raise HTTPException(409, "alert not open or not found")
+        r = store.ack_alert(aid, body.by.strip(), body.note)
+        if r == "not_found":
+            raise HTTPException(404, "no such alert")
+        if r == "not_open":
+            raise HTTPException(409, "alert already acknowledged")
         return {"status": "acknowledged"}
 
     @app.get("/api/audit")
-    def audit(limit: int = 100) -> dict[str, object]:
+    def audit(limit: int = Query(100, ge=1, le=1000)) -> dict[str, object]:
         return {"integrity": store.verify_audit(), "entries": store.audit_log(limit)}
 
     @app.get("/api/reports/daily.pdf")
-    def report(hours: float = 24) -> Response:
+    def report(hours: float = Query(24, gt=0, le=24 * 31, allow_inf_nan=False)) -> Response:
         pdf = build_daily_report(store, site.site, snap_dir, hours)
         return Response(pdf, media_type="application/pdf",
                         headers={"Content-Disposition": "inline; filename=patrol-report.pdf"})

@@ -61,6 +61,10 @@ def evaluate(checks: list[Check], samples: list[CameraState], cam: CameraCfg,
                                    detail="video signal OK" if ok else "camera offline / no video"))
         elif isinstance(c, ZoneEmpty):
             poly = cam.zones.get(c.zone_empty)
+            if not samples or not all(s.online for s in samples):
+                out.append(CheckResult(check=name, passed=False,
+                                       detail=f"cannot verify {c.zone_empty}: no live video/detection"))
+                continue
             if poly is None:
                 out.append(CheckResult(check=name, passed=False, detail=f"unknown zone {c.zone_empty}"))
                 continue

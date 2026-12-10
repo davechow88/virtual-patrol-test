@@ -33,5 +33,6 @@ def test_camera_offline_raises_alert_without_snapshot(site, fake, tmp_path):
     eng, store = make(site, fake, tmp_path)
     fake.online["cam2"] = False
     eng.run_round(site.tours[0])
-    a = [x for x in store.alerts() if x["camera"] == "cam2"]
-    assert a and a[0]["check_name"] == "camera_online" and a[0]["snapshot"] is None
+    a = {x["check_name"]: x for x in store.alerts() if x["camera"] == "cam2"}
+    assert a["camera_online"]["snapshot"] is None
+    assert "cannot verify" in a["zone_empty:driveway"]["detail"]  # offline never reads as "clear"

@@ -36,6 +36,13 @@ class _CamWorker(threading.Thread):
     def stop(self) -> None:
         self._stop.set()
 
+    def fresh_frame(self) -> np.ndarray | None:
+        """Latest frame, or None if video has stalled (never hand out an old picture as current)."""
+        with self.lock:
+            if self.latest is None or self.last_frame_at is None or time.time() - self.last_frame_at > OFFLINE_AFTER_S:
+                return None
+            return self.latest.copy()
+
     def run(self) -> None:
         while not self._stop.is_set():
             cap = cv2.VideoCapture(self.url)
@@ -113,9 +120,7 @@ class LiteDetector:
                            detections=dets if online else [])
 
     def frame(self, camera: str) -> np.ndarray | None:
-        w = self._workers[camera]
-        with w.lock:
-            return None if w.latest is None else w.latest.copy()
+        return self._workers[camera].fresh_frame()
 
 
 def _connect_mqtt(host: str) -> object | None:

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal, Union
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Point = tuple[float, float]  # normalised 0..1 (x, y)
 Rect = tuple[float, float, float, float]  # normalised x1, y1, x2, y2
@@ -49,6 +49,23 @@ class SiteCfg(BaseModel):
     cameras: list[CameraCfg]
     tours: list[TourCfg]
     alerts: AlertsCfg = AlertsCfg()
+
+    @model_validator(mode="after")
+    def _cross_check(self) -> SiteCfg:
+        """Catch config typos at load time instead of mid-patrol."""
+        cams = {c.id: c for c in self.cameras}
+        for t in self.tours:
+            for i, cp in enumerate(t.checkpoints):
+                where = f"tour {t.id} checkpoint {i}"
+                cam = cams.get(cp.camera)
+                if cam is None:
+                    raise ValueError(f"{where}: unknown camera {cp.camera!r}")
+                if cp.preset is not None and cp.preset not in cam.ptz_presets:
+                    raise ValueError(f"{where}: camera {cam.id} has no preset {cp.preset!r}")
+                for c in cp.checks:
+                    if isinstance(c, ZoneEmpty) and c.zone_empty not in cam.zones:
+                        raise ValueError(f"{where}: camera {cam.id} has no zone {c.zone_empty!r}")
+        return self
 
     def camera(self, cam_id: str) -> CameraCfg:
         for c in self.cameras:

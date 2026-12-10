@@ -9,6 +9,7 @@ def make(site, tmp_path):
     d = FrigateDetector(site, dims_file=str(dims))
     for w in d._frames.values():  # pretend video is flowing
         w.last_frame_at = 9e12
+    d.pipeline_ok = lambda: True  # pretend MQTT + Frigate are up
     return d
 
 
@@ -37,3 +38,11 @@ def test_live_count_zero_clears_lingering_objects_of_that_label_only(site, tmp_p
     d.handle_event(ev("new", "b", label="car"))
     d.handle_count("cam1", "person", 0)
     assert [x.label for x in d.state("cam1").detections] == ["car"]
+
+
+def test_frigate_down_marks_cameras_offline(site, tmp_path):
+    d = make(site, tmp_path)
+    d.handle_event(ev("new", "a"))
+    d.pipeline_ok = lambda: False
+    st = d.state("cam1")
+    assert not st.online and st.detections == []
