@@ -78,7 +78,10 @@
       <div id="refs"></div></section>
   </div>
   <div>
-    <section class="panel"><h2>Exceptions <span id="open-count"></span></h2><div id="alerts"></div></section>
+    <section class="panel"><h2>Exceptions <span id="open-count"></span></h2>
+      <div class="row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <span class="muted" id="notify-status"></span><button class="secondary" id="notify-test" hidden>Send test message</button></div>
+      <div id="alerts"></div></section>
   </div>
 </main>
 <script>
@@ -188,7 +191,23 @@ async function capture(name) {
   refs();
 }
 async function tick() { try { await status(); refreshImages(); } catch (e) {} }
-async function slow() { try { await Promise.all([alerts(), rounds(), audit(), schedule(), refs()]); } catch (e) {} }
+async function notifications() {
+  const n = await j("/api/notifications");
+  $("notify-status").textContent = n.configured
+    ? `Alerts to Telegram: ${n.recipients} recipient${n.recipients === 1 ? "" : "s"}` + (n.last && !n.last.ok ? " · LAST SEND FAILED" : "")
+    : "Alerts to phones: off (see README, Telegram alerts)";
+  $("notify-test").hidden = !n.configured;
+}
+$("notify-test").onclick = async () => {
+  if (!confirm("Send a test message to everyone who receives alerts?")) return;
+  try {
+    await j("/api/notifications/test", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ by: "operator" }) });
+    alert("Test message sent.");
+  } catch (e) { alert("Test message NOT delivered. Check the token and chat ids, and that you pressed Start in the bot chat."); }
+  notifications(); audit();
+};
+async function slow() { try { await Promise.all([alerts(), rounds(), audit(), schedule(), refs(), notifications()]); } catch (e) {} }
 tick(); slow(); setInterval(tick, 1000); setInterval(slow, 3000);
 </script>
 </body>

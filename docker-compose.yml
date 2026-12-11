@@ -35,6 +35,10 @@ services:
       VP_RTSP_BASE: rtsp://mediamtx:8554
       VP_MQTT_HOST: mqtt
       VP_FRIGATE_DIMS: /app/deploy/frigate/dims.json
+      # Telegram alerts: set these in a file named .env next to this one (see .env.example). Empty = no alerts.
+      VP_TELEGRAM_TOKEN: ${VP_TELEGRAM_TOKEN:-}
+      VP_TELEGRAM_CHATS: ${VP_TELEGRAM_CHATS:-}
+      VP_PUBLIC_URL: ${VP_PUBLIC_URL:-}
     volumes:
       - vpatrol-data:/app/var
     ports:

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from vpatrol.contracts import SiteCfg, check_name
 from vpatrol.detection.base import Detector
+from vpatrol.notify.base import RATE_LIMITED
 from vpatrol.patrol.engine import PatrolEngine, render_view
 from vpatrol.reports.daily import build_daily_report
 from vpatrol.store.db import Store
@@ -81,6 +82,23 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         engine.clock.simulate(body.simulate)
         store.audit(body.by.strip(), "clock_simulated" if body.simulate else "clock_real", {"time": body.simulate})
         return {"simulated": engine.clock.simulated, "site_time": engine.clock.now().strftime("%a %H:%M")}
+
+    @app.get("/api/notifications")
+    def notifications() -> dict[str, object]:
+        if engine.notifier is None:
+            return {"configured": False, "channel": None, "recipients": 0, "sent": 0, "failed": 0, "last": None}
+        return engine.notifier.status()
+
+    @app.post("/api/notifications/test")
+    def notifications_test(body: CaptureBody) -> dict[str, object]:
+        if engine.notifier is None or not engine.notifier.configured:
+            raise HTTPException(409, "No notification channel is configured (see README: Telegram alerts)")
+        reached, err = engine.notifier.send_test(body.by.strip())
+        if err == RATE_LIMITED:
+            raise HTTPException(429, err)
+        if reached == 0:
+            raise HTTPException(502, f"Test message not delivered: {err}")
+        return {"reached": reached, "error": err}
 
     @app.get("/api/references")
     def references() -> list[dict[str, object]]:

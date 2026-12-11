@@ -86,6 +86,23 @@ A rule skipped because its window is closed neither raises nor resolves an excep
 
 **Updating from the first version**: the old database is migrated automatically. Exceptions raised under the old rule names will not be auto-resolved; acknowledge them once.
 
+## Telegram alerts
+
+Every **new** exception is sent to Telegram with its snapshot (repeats of the same open exception are not re-sent). Nothing is sent unless you set it up, and alerts only go to the chat ids you list. Only list people who agreed to receive them.
+
+1. In Telegram, message **@BotFather**, send `/newbot`, follow the prompts, and copy the token it gives you (looks like `123456789:AA...`). Treat it like a password.
+2. Open your new bot's chat and press **Start** (a bot cannot message you until you do).
+3. Find your chat id: in a browser open `https://api.telegram.org/bot<YOUR TOKEN>/getUpdates` (paste your token in place of `<YOUR TOKEN>`). Find `"chat":{"id":123456789` and copy that number. Send the bot a message first if the page shows an empty list.
+4. In the repo folder, copy `.env.example` to `.env` and fill it in (`.env` is never committed):
+
+       VP_TELEGRAM_TOKEN=123456789:AA...
+       VP_TELEGRAM_CHATS=123456789
+
+   Several people: `VP_TELEGRAM_CHATS=123456789,987654321`. Optional `VP_PUBLIC_URL=http://<this PC's address>:8080` adds a console link to each alert (only useful if the phone can reach the PC).
+5. `docker compose up -d` (no rebuild needed). The console shows "Alerts to Telegram: 1 recipient" with a **Send test message** button.
+
+Safeguards: at most 10 messages per 10 minutes, then one "many exceptions, check the console" notice; a failed send never delays a patrol, shows "LAST SEND FAILED" in the console and is recorded in the audit log (outcome only, never the token or chat ids). While the console clock is simulated, messages are marked "TEST".
+
 ## Checks
 
     .venv/bin/python -m pytest -q && .venv/bin/ruff check vpatrol tests && .venv/bin/mypy vpatrol
@@ -93,6 +110,6 @@ A rule skipped because its window is closed neither raises nor resolves an excep
 ## Known limits
 
 - Frigate on CPU (no GPU here): fine for 4 cameras at 5 fps, about 70% of 4 cores.
-- Alerts appear in the console only; no Telegram/email (would be a one-way door: needs approval).
+- Alerts go to the console and, if configured, Telegram. No email yet. Alerts are not re-sent if nobody acknowledges them.
 - Virtual PTZ only; real ONVIF PTZ not wired.
 - No login on the console.

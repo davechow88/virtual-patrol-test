@@ -22,6 +22,7 @@ from vpatrol.contracts import (
 )
 from vpatrol.describe.base import Describer, NullDescriber
 from vpatrol.detection.base import Detector
+from vpatrol.notify.base import AlertNotice, Notifier
 from vpatrol.patrol.checks import evaluate, to_view
 from vpatrol.patrol.clock import SiteClock
 from vpatrol.patrol.scene import References
@@ -35,13 +36,14 @@ SAMPLE_EVERY_S = 0.5
 class PatrolEngine:
     def __init__(self, site: SiteCfg, detector: Detector, store: Store, snap_dir: str | Path,
                  time_scale: float = 1.0, clock: SiteClock | None = None, refs: References | None = None,
-                 describer: Describer | None = None):
+                 describer: Describer | None = None, notifier: Notifier | None = None):
         self.site, self.det, self.store = site, detector, store
         self.snap_dir = Path(snap_dir)
         self.snap_dir.mkdir(parents=True, exist_ok=True)
         self.clock = clock or SiteClock(site)
         self.refs = refs or References(site, self.snap_dir.parent / "references")
         self.describer: Describer = describer or NullDescriber()
+        self.notifier = notifier
         self.next_due: dict[str, float] = {}
         self.scale = time_scale
         self._manual: queue.Queue[str] = queue.Queue()
@@ -83,6 +85,9 @@ class PatrolEngine:
                     due[t.id] = now + t.every_seconds
                     self._safe_round(t)
 
+    def site_time_label(self) -> str:
+        return self.clock.now().strftime("%a %H:%M") + (" (simulated)" if self.clock.simulated else "")
+
     def tour_active(self, tour: TourCfg) -> bool:
         """Scheduled rounds only run inside the tour's windows. Manual rounds always run."""
         return tour.active is None or bool(set(tour.active) & self.clock.active_windows())
@@ -95,7 +100,7 @@ class PatrolEngine:
             log.exception("round of %s failed; schedule continues", tour.id)
 
     def run_round(self, tour: TourCfg) -> int:
-        site_time = self.clock.now().strftime("%a %H:%M") + (" (simulated)" if self.clock.simulated else "")
+        site_time = self.site_time_label()
         rid = self.store.start_round(tour.id, site_time)
         log.info("round %s (%s) started", rid, tour.id)
         failures = 0
@@ -175,8 +180,15 @@ class PatrolEngine:
                     desc = self.describer.describe(self.snap_dir / res.snapshot, f"{key_cam}: {r.detail}")
                 except Exception:
                     log.exception("describer failed; alert raised without a description")
-            self.store.raise_alert(key_cam, r.check, r.detail, res.snapshot, rid, desc)
+            aid = self.store.raise_alert(key_cam, r.check, r.detail, res.snapshot, rid, desc)
             log.warning("ALERT %s %s: %s", key_cam, r.check, r.detail)
+            if self.notifier is not None:  # only genuinely new exceptions get here, never repeats
+                try:
+                    self.notifier.submit(AlertNotice(
+                        aid, self.site.site, key_cam, r.check, r.detail, self.site_time_label(),
+                        self.clock.simulated, desc, self.snap_dir / res.snapshot if res.snapshot else None))
+                except Exception:
+                    log.exception("could not queue notification")
 
 
 def render_view(frame: np.ndarray, view: tuple[float, float, float, float] | None,
