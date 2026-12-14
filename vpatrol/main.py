@@ -19,6 +19,7 @@ from vpatrol.lab.scenarios import ScenarioRunner
 from vpatrol.notify.base import Notifier
 from vpatrol.notify.telegram import TelegramChannel
 from vpatrol.patrol.engine import PatrolEngine
+from vpatrol.patrol.schedule import ScheduleManager
 from vpatrol.store.db import Store
 
 
@@ -65,13 +66,16 @@ def main() -> None:
     det.start()
     notifier = make_notifier(store, lab_mode=lab is not None)
     engine = PatrolEngine(site, det, store, snaps, notifier=notifier)
-    engine.start()
     store.audit("system", "started", {"detector": a.detector, "site": site.site,
                                       "notifications": notifier.status()["recipients"]})
     if lab is not None:
         store.audit("lab", "lab_started", {"detector": "scripted"})
     auth = None if lab is not None else AuthService(store, secure_cookie=os.environ.get("VP_COOKIE_SECURE") == "1")
-    app = create_app(site, det, store, engine, snaps, lab, auth)
+    sched = ScheduleManager(site, store, engine)
+    if lab is None:
+        sched.load_saved()      # timings changed in the console survive restarts
+    engine.start()
+    app = create_app(site, det, store, engine, snaps, lab, auth, sched)
     uvicorn.run(app, host="0.0.0.0", port=a.port, log_level="warning")
 
 

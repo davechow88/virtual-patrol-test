@@ -91,7 +91,9 @@
     <div class="status-line" id="current">Idle: waiting for the next scheduled round.</div>
     <div class="tiles" id="tiles"></div>
     <section class="panel" style="margin-top:16px"><h2>Recent patrol rounds</h2><div id="rounds"></div></section>
-    <section class="panel" style="margin-top:16px"><h2>Schedule</h2><div class="chips" id="windows"></div><div id="tours"></div></section>
+    <section class="panel" style="margin-top:16px"><h2>Schedule <button class="secondary admin-only" id="sched-edit" hidden style="float:right">Edit timings</button></h2>
+      <div id="sched-editor" class="users" hidden></div>
+      <div class="chips" id="windows"></div><div id="tours"></div></section>
     <section class="panel users admin-only" id="users-panel" hidden><h2>Users</h2><div id="users"></div>
       <div class="row"><input id="nu-name" placeholder="username"><input id="nu-pass" type="password" placeholder="password (10+ chars)" autocomplete="new-password">
         <select id="nu-role"><option>operator</option><option>admin</option></select><button id="nu-add">Add user</button></div></section>
@@ -247,8 +249,49 @@ $("clockset").onchange = async (e) => {
     body: JSON.stringify({ simulate: e.target.value || null, by: "operator" }) });
   schedule();
 };
+let lastSched = null;
+const DAYS7 = ["mon","tue","wed","thu","fri","sat","sun"];
+function openEditor() {
+  const s = lastSched; if (!s) return;
+  const days = (name, sel) => DAYS7.map(d => `<label><input type="checkbox" data-w="${esc(name)}" data-d="${d}" ${sel.includes(d) ? "checked" : ""}>${d}</label>`).join(" ");
+  $("sched-editor").innerHTML = `<div class="muted">Timings only. Applies at once, is saved on the server and logged. Times are site time (${esc(s.timezone)}).</div>
+    <h3 style="margin:10px 0 4px">Time windows</h3>
+    ${s.windows.map(w => `<div class="row"><b style="min-width:110px">${esc(w.name)}</b>
+      <input type="time" data-w="${esc(w.name)}" data-f="start" value="${w.start}"> to <input type="time" data-w="${esc(w.name)}" data-f="end" value="${w.end}">
+      ${days(w.name, w.days)}</div>`).join("")}
+    <h3 style="margin:10px 0 4px">Patrols</h3>
+    ${s.tours.filter(t => t.active_windows).map(t => `<div class="row"><b style="min-width:110px">${esc(t.name)}</b>
+      every <input type="number" min="0.5" max="1440" step="0.5" style="width:70px" data-t="${esc(t.id)}" data-f="every" data-orig="${t.every_seconds}" data-shown="${Math.round(t.every_seconds / 6) / 10}" value="${Math.round(t.every_seconds / 6) / 10}"> min, during
+      ${s.windows.map(w => `<label><input type="checkbox" data-t="${esc(t.id)}" data-a="${esc(w.name)}" ${t.active_windows.includes(w.name) ? "checked" : ""}>${esc(w.name)}</label>`).join(" ")}</div>`).join("")}
+    <div class="row"><button id="sched-save">Save timings</button><button class="secondary" id="sched-cancel">Cancel</button>
+      <button class="secondary" id="sched-restore">Restore config file values</button><span id="sched-err" style="color:var(--bad)"></span></div>`;
+  $("sched-editor").hidden = false; $("sched-edit").hidden = true;
+  $("sched-cancel").onclick = closeEditor;
+  $("sched-save").onclick = async () => {
+    const ed = $("sched-editor"), body = { windows: {}, tours: {} };
+    for (const w of s.windows) {
+      const q = (f) => ed.querySelector(`input[data-w="${CSS.escape(w.name)}"][data-f="${f}"]`).value;
+      body.windows[w.name] = { start: q("start"), end: q("end"),
+        days: DAYS7.filter(d => ed.querySelector(`input[data-w="${CSS.escape(w.name)}"][data-d="${d}"]`).checked) };
+    }
+    for (const t of s.tours.filter(t => t.active_windows)) {
+      const ei = ed.querySelector(`input[data-t="${CSS.escape(t.id)}"][data-f="every"]`);
+      body.tours[t.id] = { every_seconds: ei.value === ei.dataset.shown ? parseInt(ei.dataset.orig, 10) : Math.round(parseFloat(ei.value) * 60),
+        active: s.windows.map(w => w.name).filter(n => ed.querySelector(`input[data-t="${CSS.escape(t.id)}"][data-a="${CSS.escape(n)}"]`).checked) };
+    }
+    try { await j("/api/schedule", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); closeEditor(); schedule(); audit(); }
+    catch (e) { $("sched-err").textContent = typeof e.detail === "string" ? e.detail : "Not saved."; }
+  };
+  $("sched-restore").onclick = async () => {
+    if (!confirm("Go back to the timings in the config file?")) return;
+    try { await j("/api/schedule/restore", { method: "POST" }); closeEditor(); schedule(); audit(); } catch (e) { $("sched-err").textContent = typeof e.detail === "string" ? e.detail : "Not done."; }
+  };
+}
+function closeEditor() { $("sched-editor").hidden = true; $("sched-editor").innerHTML = ""; $("sched-edit").hidden = !(lastSched && lastSched.editable); }
+$("sched-edit").onclick = openEditor;
 async function schedule() {
-  const s = await j("/api/schedule");
+  const s = await j("/api/schedule"); lastSched = s;
+  if ($("sched-editor").hidden) $("sched-edit").hidden = !s.editable;
   $("clock").textContent = (s.simulated ? "SIMULATED " : "") + s.site_time;
   $("clock").className = "badge clock " + (s.simulated ? "sim" : "run");
   if (document.activeElement !== $("clockset")) {

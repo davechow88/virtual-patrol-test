@@ -26,7 +26,7 @@ def _all_days() -> list[Day]:
     return ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
-_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_HHMM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 
 
 class Window(BaseModel):
@@ -40,7 +40,7 @@ class Window(BaseModel):
     @field_validator("start", "end")
     @classmethod
     def _hhmm(cls, v: str) -> str:
-        if not _HHMM.match(v):
+        if not _HHMM.fullmatch(v):
             raise ValueError(f"time must be HH:MM (24h), got {v!r}")
         return v
 

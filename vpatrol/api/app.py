@@ -20,6 +20,7 @@ from vpatrol.lab.api import LabContext
 from vpatrol.lab.api import build_router as build_lab_router
 from vpatrol.notify.base import RATE_LIMITED
 from vpatrol.patrol.engine import PatrolEngine, render_view
+from vpatrol.patrol.schedule import ScheduleManager
 from vpatrol.reports.daily import build_daily_report
 from vpatrol.store.db import Store
 
@@ -27,7 +28,7 @@ STATIC = Path(__file__).parent / "static"
 
 
 class ClockBody(BaseModel):
-    simulate: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # None = real time
+    simulate: str | None = Field(default=None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")  # None = real time
     speed: float = Field(default=1.0, ge=1.0, le=600.0)  # >1 = fast-forward: lab mode only, needs the lab token
     by: str = Field(default="operator", min_length=1, max_length=64, pattern=r"\S")
 
@@ -42,12 +43,15 @@ class AckBody(BaseModel):
 
 
 def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine, snap_dir: Path,
-               lab: LabContext | None = None, auth: AuthService | None = None) -> FastAPI:
+               lab: LabContext | None = None, auth: AuthService | None = None,
+               schedule_mgr: ScheduleManager | None = None) -> FastAPI:
     app = FastAPI(title="Virtual Patrol (prototype)")
     if auth is not None and lab is not None:
         raise ValueError("lab mode uses its own token and has no logins; do not enable both")
     if auth is not None:
         install_auth(app, auth)
+
+    sched = schedule_mgr if schedule_mgr is not None else ScheduleManager(site, store, engine)
 
     def who(request: Request, supplied: str) -> str:
         """With logins on, the audit trail names the signed-in user, never a name the browser supplied."""
@@ -95,9 +99,26 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
                                 for cp in t.checkpoints]})
         return {"site_time": now.strftime("%a %d %b %H:%M:%S"), "timezone": site.timezone,
                 "simulated": clock.simulated,
+                "editable": lab is None, "customised": sched.is_customised(),
                 "windows": [{"name": n, "start": w.start, "end": w.end, "days": w.days, "active": n in active}
                             for n, w in site.windows.items()],
                 "tours": tours}
+
+    @app.put("/api/schedule")
+    def edit_schedule(body: dict[str, object], request: Request) -> dict[str, object]:
+        """Timings only: window start/end/days, tour interval and its windows. Admin only; audited."""
+        if lab is not None:
+            raise HTTPException(403, "schedule editing is not available in lab mode")
+        try:
+            return sched.update(who(request, "console"), body)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @app.post("/api/schedule/restore")
+    def restore_schedule(request: Request) -> dict[str, object]:
+        if lab is not None:
+            raise HTTPException(403, "schedule editing is not available in lab mode")
+        return sched.restore_defaults(who(request, "console"))
 
     @app.post("/api/clock")
     def set_clock(body: ClockBody, request: Request,

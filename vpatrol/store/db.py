@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS checkpoints(
 CREATE TABLE IF NOT EXISTS alerts(
   id INTEGER PRIMARY KEY, created_at REAL, camera TEXT, check_name TEXT, detail TEXT,
   snapshot TEXT, round_id INTEGER, status TEXT, acked_at REAL, acked_by TEXT, note TEXT, description TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, role TEXT NOT NULL,
   created_at REAL, disabled INTEGER NOT NULL DEFAULT 0);
@@ -113,6 +114,38 @@ class Store:
                              " AND token_hash IS NOT ?", (username, keep_session))
             self._db.commit()
             return bool(cur.rowcount)
+
+    def get_setting(self, key: str) -> Any | None:
+        with self._lock:
+            r = self._db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(r["value"]) if r else None
+
+    def set_setting(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO settings(key,value) VALUES(?,?) "
+                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
+            self._db.commit()
+
+    def change_setting_audited(self, key: str, value: Any | None, actor: str, action: str,
+                               data: dict[str, Any]) -> None:
+        """Save (or, with value None, delete) a setting and write its audit entry in ONE transaction:
+        a change is never stored without its audit record, nor the other way round."""
+        with self._lock:
+            try:
+                if value is None:
+                    self._db.execute("DELETE FROM settings WHERE key=?", (key,))
+                else:
+                    self._db.execute("INSERT INTO settings(key,value) VALUES(?,?) "
+                                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
+                self._audit_locked(actor, action, data)      # commits both
+            except Exception:
+                self._db.rollback()
+                raise
+
+    def delete_setting(self, key: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM settings WHERE key=?", (key,))
+            self._db.commit()
 
     def remove_all_users(self) -> int:
         with self._lock:

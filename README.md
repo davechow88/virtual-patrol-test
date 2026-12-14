@@ -114,6 +114,10 @@ The console needs a sign-in (the live camera view and snapshots too). Lab mode i
 - The audit log records the signed-in username for every acknowledge, clock change, capture and user change, plus logins and failed logins (never passwords).
 - **Locked out of every admin account:** on the machine running the stack, run `docker compose exec vpatrol python -m vpatrol.auth.reset var/patrol.db`, then `docker compose restart vpatrol` and read the new setup code in the log. Rounds, alerts and the audit log are kept (the reset is audited).
 
+## Editing the patrol schedule
+
+Admins can change patrol **timings** in the console (Schedule panel, "Edit timings"): each time window's start, end and days, and how often each patrol runs and during which windows. Changes apply at once, are saved on the server (they survive restarts and rebuilds, and `config/site.yaml` is not touched) and are written to the audit log with before and after values and who made them. "Restore config file values" goes back to the YAML. Operators can see the schedule but not edit it. Adding or removing windows, patrols, checkpoints or rules is still done in `config/site.yaml`. The shortest interval you can set in the console is 30 seconds. Not available in lab mode.
+
 ## Lab mode (hosted course sandbox)
 
 A small, separate stack for teaching: no ffmpeg, MediaMTX, MQTT or Frigate, and **nothing changes in normal use**. Everything here is off unless `VP_LAB_MODE=1`, and the normal `docker compose up` is untouched.
