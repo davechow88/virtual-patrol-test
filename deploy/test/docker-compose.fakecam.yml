@@ -1,0 +1,15 @@
+# Test only (never a real camera): a pretend camera for checking the real-camera bridge.
+#   docker compose -p realcamtest -f docker-compose.yml -f deploy/test/docker-compose.fakecam.yml up -d mediamtx cameras fakecam-mtx fakecam-pub
+services:
+  fakecam-mtx:
+    image: bluenviron/mediamtx:latest
+  fakecam-pub:
+    image: linuxserver/ffmpeg:latest
+    entrypoint: ["/bin/sh", "-c", "sleep 3; while true; do ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc2=size=1280x720:rate=15 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -f rtsp -rtsp_transport tcp rtsp://fakecam-mtx:8554/live; sleep 2; done"]
+    depends_on: [fakecam-mtx]
+  cameras:
+    environment:
+      VP_REAL_FOOTAGE_OK: ${VP_REAL_FOOTAGE_OK:-yes}
+      VP_CAM1_URL: ${VP_CAM1_URL:-rtsp://fakecam-mtx:8554/live}
+      VP_CAM3_URL: ${VP_CAM3_URL:-}
+    depends_on: [mediamtx, fakecam-mtx]

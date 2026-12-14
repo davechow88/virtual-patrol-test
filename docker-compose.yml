@@ -13,7 +13,14 @@ services:
   cameras:            # 4 simulated CCTV cameras (looping sample clips)
     image: linuxserver/ffmpeg:latest
     entrypoint: ["/bin/sh", "/deploy/cameras.sh"]
+    environment:        # real cameras: leave empty to keep the simulated clips (see README, Real cameras)
+      VP_REAL_FOOTAGE_OK: ${VP_REAL_FOOTAGE_OK:-}
+      VP_CAM1_URL: ${VP_CAM1_URL:-}
+      VP_CAM2_URL: ${VP_CAM2_URL:-}
+      VP_CAM3_URL: ${VP_CAM3_URL:-}
+      VP_CAM4_URL: ${VP_CAM4_URL:-}
     volumes:
+      - bridge-state:/state             # the bridge lists the cameras it really connected here
       - ./sim/footage:/footage:ro
       - ./deploy/cameras.sh:/deploy/cameras.sh:ro
     depends_on: [mediamtx]
@@ -55,6 +62,7 @@ services:
       VP_OLLAMA_MODEL: ${VP_OLLAMA_MODEL:-}
     volumes:
       - vpatrol-data:/app/var
+      - bridge-state:/state:ro          # read-only: which cameras are real (names only)
     ports:
       - "8080:8080"
     depends_on: [frigate]
@@ -68,5 +76,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  bridge-state:
   vpatrol-data:
   ollama-models:

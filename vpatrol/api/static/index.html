@@ -188,7 +188,7 @@ async function status() {
     cams = s.cameras;
     $("tiles").innerHTML = cams.map(c => `<div class="tile" id="tile-${c.id}">
       <img id="img-${c.id}" alt="${c.name} live view">
-      <div class="meta"><span><span class="dot" id="dot-${c.id}"></span>${c.name} <span class="muted">${c.id}</span></span>
+      <div class="meta"><span><span class="dot" id="dot-${c.id}"></span>${c.name} <span class="muted">${c.id}</span>${c.real ? ' <span class="badge" style="background:var(--warn);color:#000" title="Real camera: real footage. If the picture says NO VIDEO, check: docker compose logs cameras">REAL</span>' : ""}</span>
       <span class="muted" id="det-${c.id}"></span></div></div>`).join("");
   }
   for (const c of s.cameras) {

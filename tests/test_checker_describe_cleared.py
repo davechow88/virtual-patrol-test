@@ -329,7 +329,7 @@ def test_compose_ollama_internal_and_opt_in():
 def test_env_example_values_empty():
     for line in (ROOT / ".env.example").read_text().splitlines():
         if line and not line.startswith("#"):
-            assert re.fullmatch(r"[A-Z_]+=", line), line
+            assert re.fullmatch(r"[A-Z0-9_]+=", line), line
 
 
 def test_lab_mode_never_describes(monkeypatch):

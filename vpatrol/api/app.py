@@ -21,6 +21,7 @@ from vpatrol.lab.api import build_router as build_lab_router
 from vpatrol.notify.base import RATE_LIMITED
 from vpatrol.patrol.engine import PatrolEngine, render_view
 from vpatrol.patrol.schedule import ScheduleManager
+from vpatrol.realcams import real_camera_ids
 from vpatrol.reports.daily import build_daily_report
 from vpatrol.reports.mailer import ReportMailer
 from vpatrol.store.db import Store
@@ -52,6 +53,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
     if auth is not None:
         install_auth(app, auth)
 
+    real_ids = set(real_camera_ids(site)) if lab is None else set()
     sched = schedule_mgr if schedule_mgr is not None else ScheduleManager(site, store, engine)
 
     def who(request: Request, supplied: str) -> str:
@@ -77,7 +79,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
             cams.append({"id": c.id, "name": c.name, "online": st.online, "last_frame_at": st.last_frame_at,
                          "objects": sum(1 for d in st.detections if d.label != "motion"),
                          "motion": sum(1 for d in st.detections if d.label == "motion"),
-                         "presets": list(c.ptz_presets)})
+                         "presets": list(c.ptz_presets), "real": c.id in real_ids})
         return {"site": site.site, "cameras": cams, "current": engine.current,
                 "tours": [{"id": t.id, "name": t.name, "every_seconds": t.every_seconds} for t in site.tours],
                 "open_alerts": len(store.alerts("open"))}
