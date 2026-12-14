@@ -27,6 +27,7 @@ from vpatrol.patrol.schedule import ScheduleManager
 from vpatrol.ptz.onvif import OnvifPtz
 from vpatrol.realcams import real_camera_ids
 from vpatrol.reports.mailer import ReportMailer
+from vpatrol.retention import RetentionWorker
 from vpatrol.store.db import Store
 
 
@@ -115,11 +116,16 @@ def main() -> None:
     mailer = make_report_mailer(lab is not None, store, engine, site, snaps)
     if mailer is not None:
         mailer.start()
+    retention = None if lab is not None else RetentionWorker.from_env(store, snaps)
+    if retention is not None:
+        store.audit("system", "retention_policy",
+                    {"days": retention.days, "setting_rejected": bool(retention.setting_error)})
+        retention.start()
     sched = ScheduleManager(site, store, engine)
     if lab is None:
         sched.load_saved()      # timings changed in the console survive restarts
     engine.start()
-    app = create_app(site, det, store, engine, snaps, lab, auth, sched, mailer)
+    app = create_app(site, det, store, engine, snaps, lab, auth, sched, mailer, retention)
     uvicorn.run(app, host="0.0.0.0", port=a.port, log_level="warning")
 
 

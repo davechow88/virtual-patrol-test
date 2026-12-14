@@ -23,7 +23,7 @@ for c in site.cameras:
         "ffmpeg": {"inputs": [{"path": url, "input_args": "preset-rtsp-restream", "roles": ["detect"]}]},
         "detect": {"enabled": True, "width": s["width"], "height": s["height"], "fps": 5},
         "objects": {"track": ["person", "car", "bicycle"]},
-        "snapshots": {"enabled": True},
+        "snapshots": {"enabled": True, "retain": {"default": 7}},
         "record": {"enabled": False},
     }
 cfg = {"mqtt": {"host": "127.0.0.1", "port": 1883},

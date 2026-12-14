@@ -143,7 +143,7 @@ A small vision model running **on your own machine** can add a one or two senten
 
 By default the four cameras are simulated clips. A camera can be switched to a **real** one by giving its RTSP address in `.env`. A small "camera bridge" (`deploy/cameras.sh`) pulls the stream, re-encodes it to the same small picture size as the simulated cameras (768x432, shape kept with black bars if needed; this also copes with H.265 and 4K cameras) and publishes it under the same name, so patrols, rules, Frigate and the console work unchanged. The console marks the cameras the bridge really started with a **REAL** badge (a camera whose address was refused gets no badge and no picture), and the start-up audit entry lists them (names only). A REAL camera that is switched off or unreachable shows NO VIDEO.
 
-**Before you connect anything, read this.** Real footage can show identifiable people. In Singapore the PDPA applies: have the site owner's written approval, a notice on site, a stated purpose and a retention plan. Do not point this at a client's network without their approval. This prototype does **not** delete old pictures: every patrol checkpoint saves a snapshot, and they accumulate in the data volume (and Frigate keeps its own detection pictures). Decide how long you may keep them before using real footage; automatic clean-up is not built yet.
+**Before you connect anything, read this.** Real footage can show identifiable people. In Singapore the PDPA applies: have the site owner's written approval, a notice on site, a stated purpose and a retention plan. Do not point this at a client's network without their approval. Every patrol checkpoint saves a snapshot; old ones are deleted automatically (see "Deleting old pictures"). Decide with the site owner how long you may keep them before using real footage.
 
 1. On the camera, find its RTSP address. It usually looks like `rtsp://username:password@192.168.1.20:554/stream1` (Hikvision often `/Streaming/Channels/101`, Dahua `/cam/realmonitor?channel=1&subtype=1`; check the camera's manual). Test it first in a player such as VLC. Use a **sub-stream** (low resolution) if the camera has one. Create a view-only camera user if you can.
 2. Put it in `.env` (never in the repo): `VP_REAL_FOOTAGE_OK=yes` and `VP_CAM1_URL=rtsp://...` (or CAM2/3/4). A `/` or `@` inside the password must be percent-encoded (`/` becomes `%2F`, `@` becomes `%40`); addresses containing spaces, quotes, backticks, `$` or backslashes are refused (the console log says why). Query strings such as `?channel=1&subtype=1` are fine. Cameras with no address keep their simulated clip, and without `VP_REAL_FOOTAGE_OK=yes` nothing real is connected.
@@ -151,6 +151,10 @@ By default the four cameras are simulated clips. A camera can be switched to a *
 4. Capture the reference pictures again from the real scene, and redraw the zones for that camera in `config/site.yaml` (the sample zones fit the sample clips, not your camera).
 
 Notes: the camera and your PC must be on the same network (Docker Desktop can reach your LAN). A password appears inside the `cameras` container's process list, which only people with Docker access on your PC can see. AI descriptions, Telegram and email send pictures of what the camera sees, so enable them for real footage only with the same approval. Real PTZ movement is a separate, second opt-in: see "Real PTZ". Without it, PTZ presets are virtual crops of the picture. Not available in lab mode.
+
+## Deleting old pictures (retention)
+
+Patrol snapshots older than **30 days** are deleted automatically (at start-up and every 6 hours). Change it with `VP_RETENTION_DAYS` in `.env` (1 to 3650 days, or `off`). A setting that is not understood deletes nothing and shows a warning in the console. Only files the patrol itself wrote are deleted; pictures of a still-open alert are kept until it is closed; reference pictures, the database and the audit log are not touched (the audit log holds text, not pictures). Each clean-up that deletes anything is written to the audit log (counts only). Frigate's own detection pictures are kept 7 days (`deploy/frigate/config.yml`). An old alert whose picture was deleted shows "picture deleted (retention)". A picture dated in the future (clock was wrong) is judged by its change time; if that is also in the future it is kept and the console reports a problem. Emailed reports and Telegram/email alerts already sent are outside this system: they stay in those inboxes and chats. Not available in lab mode (it wipes on reset anyway). Deleting is final; there is no undo.
 
 ## Real PTZ: moving a real camera (optional, off by default)
 
@@ -191,5 +195,5 @@ A small, separate stack for teaching: no ffmpeg, MediaMTX, MQTT or Frigate, and 
 
 - Frigate on CPU (no GPU here): fine for 4 cameras at 5 fps, about 70% of 4 cores.
 - Alerts go to the console and, if configured, Telegram. No email yet. Alerts are not re-sent if nobody acknowledges them.
-- Real PTZ: ONVIF GotoPreset only, tested against a simulated camera. Real cameras: see "Real cameras" (no automatic deletion of old pictures yet).
+- Real PTZ: ONVIF GotoPreset only, tested against a simulated camera. Real cameras: see "Real cameras" (old pictures are deleted automatically, see "Deleting old pictures").
 - Logins are local to this console (no single sign-on, no two-factor yet).

@@ -104,7 +104,7 @@
   <div>
     <section class="panel"><h2>Exceptions <span id="open-count"></span></h2>
       <div class="row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <span class="muted"><span id="notify-status"></span><br><span id="describer-status"></span><br><span id="report-status"></span></span><span><button class="secondary admin-only" id="notify-test" hidden>Send test message</button> <button class="secondary admin-only" id="report-send" hidden>Send report now</button></span></div>
+        <span class="muted"><span id="notify-status"></span><br><span id="describer-status"></span><br><span id="report-status"></span><br><span id="retention-status"></span></span><span><button class="secondary admin-only" id="notify-test" hidden>Send test message</button> <button class="secondary admin-only" id="report-send" hidden>Send report now</button></span></div>
       <div id="alerts"></div></section>
   </div>
 </main>
@@ -210,7 +210,7 @@ async function alerts() {
     <div class="row"><b>${x.camera} · ${x.check_name}</b><span class="muted">${t(x.created_at)}</span></div>
     <div>${esc(x.detail)}</div>
     ${x.description ? `<div class="desc">${esc(x.description)}</div>` : ""}
-    ${x.snapshot ? `<img src="/snapshots/${x.snapshot}" alt="snapshot for alert ${x.id}">` : ""}
+    ${x.snapshot ? `<img src="/snapshots/${x.snapshot}" alt="snapshot for alert ${x.id}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'muted',textContent:'picture deleted (retention)'}))">` : ""}
     <div class="row">${x.status === "open"
       ? `<button onclick="ack(${x.id})">Acknowledge</button>`
       : `<span class="muted">${x.status === "resolved" ? "Resolved by a later patrol" : `Acknowledged by ${esc(x.acked_by)} at ${t(x.acked_at)}${x.note ? ": " + esc(x.note) : ""}`}</span>`}</div>
@@ -235,7 +235,7 @@ async function rounds() {
       <span>Round ${x.id} · ${x.tour}${x.site_time ? ` <span class="muted">(site time ${x.site_time})</span>` : ""}</span>
       <span><span class="badge ${badge}">${x.status.replace("_", " ")}</span> <span class="muted">${t(x.started_at)}</span></span></div>
       <div class="cps">${x.checkpoints.map(c => `<div class="cp ${c.passed ? "" : "fail"}" title="${c.results.map(r => (r.skipped ? "[skipped] " : r.passed ? "[ok] " : "[FAIL] ") + r.detail).join("\n")}">
-        ${c.snapshot ? `<a href="/snapshots/${c.snapshot}" target="_blank"><img src="/snapshots/${c.snapshot}" alt="${c.camera}"></a>` : ""}
+        ${c.snapshot ? `<a href="/snapshots/${c.snapshot}" target="_blank"><img src="/snapshots/${c.snapshot}" alt="${c.camera}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'muted',textContent:'picture deleted (retention)'}))"></a>` : ""}
         ${c.camera}${c.preset ? "·" + c.preset : ""}</div>`).join("")}</div></div>`;
   }).join("") || `<div class="muted">No rounds yet. The first starts about 10 s after launch.</div>`;
 }
@@ -336,6 +336,12 @@ async function notifications() {
   $("describer-status").textContent = d.enabled
     ? `AI descriptions: on (${d.model}, on this machine)` + (d.queued ? ` · ${d.queued} waiting` : "") + (d.failed ? ` · ${d.failed} failed` : "")
     : "AI descriptions: off";
+  const rt = await j("/api/retention");
+  $("retention-status").textContent = rt.setting_error
+    ? "Old pictures: NOTHING DELETED because VP_RETENTION_DAYS is invalid (" + rt.setting_error + ")"
+    : rt.enabled
+      ? `Old pictures deleted automatically after ${rt.days} days` + (rt.last_error ? " · LAST CLEAN-UP HAD PROBLEMS" : "")
+      : "Old pictures: kept forever (automatic deletion is off)";
 }
 $("report-send").onclick = async () => {
   if (!confirm("Email the last 24 hours report to everyone on the report list now?")) return;

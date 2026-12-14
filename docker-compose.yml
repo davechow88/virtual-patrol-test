@@ -61,6 +61,7 @@ services:
       VP_OLLAMA_URL: ${VP_OLLAMA_URL:-}
       VP_OLLAMA_MODEL: ${VP_OLLAMA_MODEL:-}
       # Real PTZ (ONVIF): moves a REAL camera to its saved views. Off unless VP_REAL_PTZ_OK=yes. See README.
+      VP_RETENTION_DAYS: ${VP_RETENTION_DAYS:-}
       VP_REAL_PTZ_OK: ${VP_REAL_PTZ_OK:-}
       VP_PTZ_SETTLE_S: ${VP_PTZ_SETTLE_S:-}
       VP_CAM1_ONVIF_URL: ${VP_CAM1_ONVIF_URL:-}

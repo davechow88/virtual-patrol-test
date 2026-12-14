@@ -26,6 +26,8 @@ cameras:
         - bicycle
     snapshots:
       enabled: true
+      retain:
+        default: 7
     record:
       enabled: false
   cam2:
@@ -47,6 +49,8 @@ cameras:
         - bicycle
     snapshots:
       enabled: true
+      retain:
+        default: 7
     record:
       enabled: false
   cam3:
@@ -68,6 +72,8 @@ cameras:
         - bicycle
     snapshots:
       enabled: true
+      retain:
+        default: 7
     record:
       enabled: false
   cam4:
@@ -89,6 +95,8 @@ cameras:
         - bicycle
     snapshots:
       enabled: true
+      retain:
+        default: 7
     record:
       enabled: false
 version: 0.18-0

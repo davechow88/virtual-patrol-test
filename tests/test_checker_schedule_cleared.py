@@ -218,7 +218,7 @@ def test_main_takes_defaults_before_load_and_load_before_engine_start():
     src = (ROOT / "vpatrol" / "main.py").read_text()
     i_mgr, i_load = src.index("ScheduleManager(site, store, engine)"), src.index("sched.load_saved()")
     i_start = src.index("engine.start()")
-    i_app = src.index("create_app(site, det, store, engine, snaps, lab, auth, sched, mailer)")
+    i_app = src.index("create_app(site, det, store, engine, snaps, lab, auth, sched, mailer, retention)")
     assert i_mgr < i_load < i_start < i_app
 
 

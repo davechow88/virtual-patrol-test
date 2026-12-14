@@ -153,8 +153,8 @@ def test_env_ignored_and_no_credentials_in_repo():
 
 
 def test_no_automatic_snapshot_deletion_outside_lab():
-    """README claim 'does not delete old pictures' holds: the only unlink outside lab/ is scene.clear(), called only
-    from the lab reset."""
+    """Deletion of pictures happens in exactly two places outside lab/: scene.clear() (called only from the lab
+    reset) and the retention worker (vpatrol/retention.py, added deliberately for PDPA; builder-updated test)."""
     hits = []
     for p in (ROOT / "vpatrol").rglob("*.py"):
         t = p.read_text()
@@ -162,7 +162,7 @@ def test_no_automatic_snapshot_deletion_outside_lab():
             hits.append(p.name)
         if "refs.clear()" in t:
             assert "/lab/" in str(p)
-    assert hits == ["scene.py"]
+    assert sorted(hits) == ["retention.py", "scene.py"]
 
 
 @pytest.mark.skipif(not shutil.which("docker"), reason="docker not available")

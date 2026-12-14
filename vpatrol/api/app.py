@@ -24,6 +24,7 @@ from vpatrol.patrol.schedule import ScheduleManager
 from vpatrol.realcams import real_camera_ids
 from vpatrol.reports.daily import build_daily_report
 from vpatrol.reports.mailer import ReportMailer
+from vpatrol.retention import RetentionWorker
 from vpatrol.store.db import Store
 
 STATIC = Path(__file__).parent / "static"
@@ -46,7 +47,8 @@ class AckBody(BaseModel):
 
 def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine, snap_dir: Path,
                lab: LabContext | None = None, auth: AuthService | None = None,
-               schedule_mgr: ScheduleManager | None = None, mailer: ReportMailer | None = None) -> FastAPI:
+               schedule_mgr: ScheduleManager | None = None, mailer: ReportMailer | None = None,
+               retention: RetentionWorker | None = None) -> FastAPI:
     app = FastAPI(title="Virtual Patrol (prototype)")
     if auth is not None and lab is not None:
         raise ValueError("lab mode uses its own token and has no logins; do not enable both")
@@ -152,6 +154,10 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
     def describer_status() -> dict[str, object]:
         w = engine.describe_worker
         return w.status() if w is not None else {"enabled": False}
+
+    @app.get("/api/retention")
+    def retention_status() -> dict[str, object]:
+        return retention.status() if retention is not None else {"enabled": False}
 
     @app.post("/api/notifications/test")
     def notifications_test(body: CaptureBody, request: Request) -> dict[str, object]:
