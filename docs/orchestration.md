@@ -36,7 +36,7 @@ The code is the source of truth for *what* exists; this file is about *how work 
 - The checker does not start servers, touch the live stack, or use the network.
 - Report format: numbered findings with severity (high/med/low), file:line, one-line description, failing test name; plus the full-suite result and what it checked and dropped.
 - **Maximum 3 rounds** of build, check, fix per feature; if findings still remain after round 3, stop and escalate to David.
-- Prior passes: pass 1 prototype (15 findings), pass 2 schedules/rules (5), pass 3 Telegram (5). All fixed.
+- Prior passes: pass 1 prototype (15 findings), pass 2 schedules/rules (5), pass 3 Telegram (5), pass 4 lab mode (9, Opus; Stage 2). All fixed.
 
 ## Hard constraints (from David)
 
@@ -50,7 +50,18 @@ The code is the source of truth for *what* exists; this file is about *how work 
 
 ## Project state (2026-12-11)
 
-Done and pushed: prototype (MediaMTX + Mosquitto + Frigate + patrol engine + console, 4 simulated cameras, Compose packaging for Windows); #1 schedules, time windows, rules, reference pictures, simulated clock; #2 Telegram alerts (opt-in).
+Done and pushed: prototype (MediaMTX + Mosquitto + Frigate + patrol engine + console, 4 simulated cameras, Compose packaging for Windows); #1 schedules, time windows, rules, reference pictures, simulated clock; #2 Telegram alerts (opt-in); **Stage 2 lab mode** (see below).
+
+### Stage 2: lab mode (brief from the course-planning session, approved by David 2026-12-14)
+
+Built per the brief (everything off unless `VP_LAB_MODE=1`; normal `docker compose up` unchanged). See README "Lab mode".
+- `ScriptedDetector` (`--detector scripted`), scenarios `person_at_gate` / `camera_offline` / `clear`, fast-forward clock (`speed` on `/api/clock`), `POST /api/lab/reset`, `GET /api/lab/checks`, token-protected (`X-Lab-Token`, from `VP_LAB_TOKEN`, refuses to start without it), `docker-compose.lab.yml`, `scripts/lab_roundtrip.py`.
+- **Section 6 decision (stoppable component):** a separate tiny `camera-feed` container serves the still pictures and the scripted detector fetches them over HTTP. Stopping it takes all cameras offline (console picture 503, `camera_online` exceptions on the next patrol); starting it recovers. Chosen over splitting the engine out (option a) because it is the simplest thing that keeps the console up, needs no ffmpeg/MediaMTX/Frigate, and costs about 12 MiB and 0.1% CPU. The learner-facing start/stop belongs to the launcher; the learner never gets the Docker socket.
+- Lab starting state seeds the reference pictures from the stills (found by the round-trip: an unseeded lab raised an unrelated "no reference picture" exception on every patrol).
+- **Measured** (Docker in the sandbox, 2026-12-14): idle lab (scheduled patrol running, nobody using it) about 0.5% of one core and 92 MiB peak in total (vpatrol 80, camera-feed 12); reset 0.01 s; image 622 MB. Round-trip: all steps PASS.
+- **Checker pass 4 (Opus), 9 findings, all fixed:** feed poller used proxy env vars; feed URL guard accepted dotless public IP spellings (now service names or loopback only); scenario start / clock change racing a reset left orphaned state (now serialised by a lab mutex); `alert_after_scenario` ticked for another scenario's alert; malformed body got 422 before the token check; camera-feed had no read timeout or connection cap; Frigate runtime secrets (`.jwt_secret` etc.) were tracked in git and copied into the image (now untracked, ignored, and excluded from the image).
+- **Open decision for David before the repo is made public:** old commits still contain the Frigate `.jwt_secret` files. Publish from a fresh history, or rewrite history. Not done here (a force-push is destructive).
+- Not in this stage (as briefed): launcher, accounts, learning page, payments, scenarios for Sessions 3-8. Lab endpoint names and shapes are the launcher's interface: keep them stable and tell David if one must change.
 
 Agreed order of what is next:
 1. **#5 login and roles** (operator acknowledges exceptions; admin changes settings; audit log records real user names)
@@ -71,5 +82,6 @@ Agreed order of what is next:
 
 - Start the Docker daemon manually: `nohup dockerd &`.
 - The app image has no apt (the package mirror is blocked); the cameras service uses `linuxserver/ffmpeg`.
-- Building inside the sandbox needs the proxy CA and `--network host` plus the proxy build args (use a scratch copy of the repo with the CA added; do not commit that change).
+- Building inside the sandbox needs the proxy CA and `--network host` plus the proxy build args (use a scratch copy of the repo with the CA added; do not commit that change). If Docker Hub answers 429 for the base image, build with `DOCKER_BUILDKIT=0` to use the cached one.
+- Port 8080 is shared: stop the normal stack (`docker compose down`) before the lab stack (`-f docker-compose.lab.yml`).
 - The sandbox cannot reach `api.telegram.org`, so Telegram is tested against a fake server only. The first real test is David's.

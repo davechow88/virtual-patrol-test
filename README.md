@@ -103,6 +103,26 @@ Every **new** exception is sent to Telegram with its snapshot (repeats of the sa
 
 Safeguards: at most 10 messages per 10 minutes, then one "many exceptions, check the console" notice; a failed send never delays a patrol, shows "LAST SEND FAILED" in the console and is recorded in the audit log (outcome only, never the token or chat ids). While the console clock is simulated, messages are marked "TEST".
 
+## Lab mode (hosted course sandbox)
+
+A small, separate stack for teaching: no ffmpeg, MediaMTX, MQTT or Frigate, and **nothing changes in normal use**. Everything here is off unless `VP_LAB_MODE=1`, and the normal `docker compose up` is untouched.
+
+    VP_LAB_TOKEN=<16+ random characters>  docker compose -f docker-compose.lab.yml up -d --build
+
+(or put `VP_LAB_TOKEN=...` in `.env`). Without a token the lab refuses to start. Console: http://localhost:8080.
+
+- **Two containers:** `vpatrol` (engine, console, lab endpoints, scripted detector) and `camera-feed` (serves still pictures). Stopping `camera-feed` makes all cameras go offline and the next patrol raise `camera_online` exceptions; starting it again recovers. That is the container exercise for Session 2.
+- **Scenarios** feed the scripted detector, so the real engine, rules, alerts and audit log do the rest: `person_at_gate` (a person in the carpark driveway), `camera_offline` (lobby camera dies), `clear` (stops any scenario). One runs at a time, each stops itself after its duration (default 180 s).
+- **Endpoints**, all needing header `X-Lab-Token: <token>`:
+  - `GET /api/lab/scenarios` and `POST /api/lab/scenarios/{name}` (optional `{"duration_s": 5..900}`; 404 unknown, 409 one already running)
+  - `POST /api/lab/reset`: back to the starting state in well under a second (wipes rounds, alerts, snapshots, scenarios, reference pictures, restores real time and starts a fresh audit chain; reference pictures are then re-seeded so a fresh lab patrols clean)
+  - `GET /api/lab/checks`: named true/false facts for the learning page, computed from the audit log: `lab_started`, `scenario_started:<name>`, `detection_seen`, `alert_raised`, `alert_acknowledged`, `camera_offline_alert`, `round_completed`, `fast_forward_used`, `alert_after_scenario:<name>`; plus an ordered `events` list. No personal data.
+  - `POST /api/clock` with `{"simulate": "21:00", "speed": 600}` runs the site clock fast from a start time (needs the token; not available outside lab mode). Patrol intervals stay in real seconds.
+- **No outbound network calls:** Telegram settings are ignored, the picture feed must be a compose service on the lab network, and the lab network is not published except the console port.
+- **Check it all:** `python scripts/lab_roundtrip.py` starts the lab stack, plays Sessions 1 and 2, a fast-forwarded patrol and a reset, and prints PASS/FAIL per step plus the measured idle CPU/memory and reset time.
+- Pictures in `lab/stills/` are the first (empty) frame of the sample videos (CC BY 4.0); regenerate with `python scripts/make_stills.py`.
+- `docker-compose.lab.yml` also declares `mediamtx`, `cameras`, `mqtt` and `frigate` under profiles (`video`, `detection`) for later sessions. They are not wired into lab mode yet.
+
 ## Checks
 
     .venv/bin/python -m pytest -q && .venv/bin/ruff check vpatrol tests && .venv/bin/mypy vpatrol

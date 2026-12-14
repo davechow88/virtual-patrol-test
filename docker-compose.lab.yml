@@ -1,0 +1,59 @@
+# Lab mode (hosted course sandbox): `docker compose -f docker-compose.lab.yml up -d --build`
+# One small stack per learner: no ffmpeg, MediaMTX, MQTT or Frigate. The camera pictures come from the
+# separate `camera-feed` container, so stopping it makes the cameras go offline (Session 2).
+# Needs VP_LAB_TOKEN (at least 16 characters) in .env or the environment. It protects the lab endpoints.
+name: virtual-patrol-lab
+services:
+  camera-feed:        # the "cameras": serves still pictures; the container a learner stops and starts
+    image: virtual-patrol-lab:latest   # same image as vpatrol: one build
+    build: .
+    command: ["python", "-m", "vpatrol.lab.camera_feed", "--dir", "lab/stills", "--port", "8090"]
+    mem_limit: 128m
+    cpus: 0.25
+    restart: "no"     # when a learner stops it, it must stay stopped until they start it
+
+  vpatrol:            # patrol engine + console + lab endpoints
+    image: virtual-patrol-lab:latest
+    build: .
+    command: ["python", "-m", "vpatrol.main", "--detector", "scripted"]
+    environment:
+      VP_LAB_MODE: "1"
+      VP_LAB_TOKEN: ${VP_LAB_TOKEN:?set VP_LAB_TOKEN (16+ characters) in .env}
+      VP_FEED_URL: http://camera-feed:8090
+    volumes:
+      - lab-data:/app/var
+    ports:
+      - "8080:8080"
+    mem_limit: 1g
+    cpus: 1.0
+    depends_on: [camera-feed]
+    restart: unless-stopped
+
+  # ---- Not used by Sessions 1-2. Declared under profiles so later sessions can switch them on with
+  # `--profile video` / `--profile detection`. Only `docker compose config` was checked, they are not
+  # wired into lab mode yet. ----
+  mediamtx:
+    profiles: ["video"]
+    image: bluenviron/mediamtx:latest
+  cameras:
+    profiles: ["video"]
+    image: linuxserver/ffmpeg:latest
+    entrypoint: ["/bin/sh", "/deploy/cameras.sh"]
+    volumes:
+      - ./sim/footage:/footage:ro
+      - ./deploy/cameras.sh:/deploy/cameras.sh:ro
+    depends_on: [mediamtx]
+  mqtt:
+    profiles: ["detection"]
+    image: eclipse-mosquitto:2
+    command: mosquitto -c /mosquitto-no-auth.conf
+  frigate:
+    profiles: ["detection"]
+    image: ghcr.io/blakeblackshear/frigate:stable
+    shm_size: "256mb"
+    volumes:
+      - ./deploy/frigate:/config
+    depends_on: [mediamtx, mqtt, cameras]
+
+volumes:
+  lab-data:

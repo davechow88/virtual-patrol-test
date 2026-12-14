@@ -5,6 +5,8 @@ import logging
 import queue
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -33,6 +35,10 @@ PTZ_SETTLE_S = 1.0     # detection ignored while the (virtual) PTZ moves: avoids
 SAMPLE_EVERY_S = 0.5
 
 
+class RoundAborted(Exception):
+    """A round was cut short (lab reset)."""
+
+
 class PatrolEngine:
     def __init__(self, site: SiteCfg, detector: Detector, store: Store, snap_dir: str | Path,
                  time_scale: float = 1.0, clock: SiteClock | None = None, refs: References | None = None,
@@ -48,6 +54,8 @@ class PatrolEngine:
         self.scale = time_scale
         self._manual: queue.Queue[str] = queue.Queue()
         self._stop = threading.Event()
+        self._round_lock = threading.Lock()   # held while a round runs (and while lab reset wipes data)
+        self._abort = threading.Event()       # set to cut a running round short (lab reset)
         self.current: dict[str, object] | None = None
         self._thread = threading.Thread(target=self._loop, daemon=True, name="patrol")
 
@@ -86,7 +94,10 @@ class PatrolEngine:
                     self._safe_round(t)
 
     def site_time_label(self) -> str:
-        return self.clock.now().strftime("%a %H:%M") + (" (simulated)" if self.clock.simulated else "")
+        if not self.clock.simulated:
+            return self.clock.now().strftime("%a %H:%M")
+        fast = f" ×{self.clock.speed:g}" if self.clock.speed != 1.0 else ""
+        return self.clock.now().strftime("%a %H:%M") + f" (simulated{fast})"
 
     def tour_active(self, tour: TourCfg) -> bool:
         """Scheduled rounds only run inside the tour's windows. Manual rounds always run."""
@@ -99,7 +110,31 @@ class PatrolEngine:
         except Exception:
             log.exception("round of %s failed; schedule continues", tour.id)
 
+    @contextmanager
+    def paused(self) -> Iterator[None]:
+        """Stop the patrol for a moment: any running round is cut short, queued manual rounds are dropped,
+        and no round can start until the block ends. Used by lab reset so no data from an old round
+        is written after the wipe."""
+        self._abort.set()
+        try:
+            with self._round_lock:
+                while True:
+                    try:
+                        self._manual.get_nowait()
+                    except queue.Empty:
+                        break
+                self.current = None
+                self._abort.clear()
+                yield
+                self.next_due.update({t.id: time.time() + 10 for t in self.site.tours})
+        finally:
+            self._abort.clear()
+
     def run_round(self, tour: TourCfg) -> int:
+        with self._round_lock:
+            return self._run_round_locked(tour)
+
+    def _run_round_locked(self, tour: TourCfg) -> int:
         site_time = self.site_time_label()
         rid = self.store.start_round(tour.id, site_time)
         log.info("round %s (%s) started", rid, tour.id)
@@ -114,11 +149,17 @@ class PatrolEngine:
                 self._update_alerts(rid, res)
                 failures += not res.passed
             status = "exceptions" if failures else "all_clear"
+        except RoundAborted:
+            status = "interrupted"
         finally:
             self.current = None
             self.store.finish_round(rid, status)
         log.info("round %s finished: %d exception(s)", rid, failures)
         return rid
+
+    def _sleep(self, seconds: float) -> None:
+        if self._abort.wait(seconds):
+            raise RoundAborted
 
     def run_checkpoint(self, rid: int, seq: int, cp: CheckpointCfg) -> CheckpointResult:
         cam = self.site.camera(cp.camera)
@@ -126,7 +167,7 @@ class PatrolEngine:
         active = self.clock.active_windows()  # rules are judged by the site time when the checkpoint starts
         scene_refs = [c.scene_matches for c in cp.checks if isinstance(c, SceneMatches)]
         if cp.preset:
-            time.sleep(PTZ_SETTLE_S * self.scale)  # "moving" — samples discarded
+            self._sleep(PTZ_SETTLE_S * self.scale)  # "moving" — samples discarded
         samples: list[CameraState] = []
         frames: list[np.ndarray] = []
         end = time.time() + cp.dwell_seconds * self.scale
@@ -138,7 +179,7 @@ class PatrolEngine:
                     frames.append(f)
             if time.time() >= end:
                 break
-            time.sleep(SAMPLE_EVERY_S * self.scale)
+            self._sleep(SAMPLE_EVERY_S * self.scale)
         scores: dict[str, float | None] = {}
         for ref in scene_refs:
             # lowest difference across the dwell: someone walking past is ignored, a lasting change is not

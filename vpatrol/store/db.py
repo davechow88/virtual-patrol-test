@@ -50,6 +50,21 @@ class Store:
                                  (time.time(), r["id"]))
                 self._audit_locked("system", "round_finished", {"round": r["id"], "status": "interrupted"})
 
+    def reset(self) -> None:
+        """Lab reset: wipe every table. The audit chain starts again from GENESIS (and still verifies,
+        because the tables it is replayed against are empty too)."""
+        with self._lock:
+            for table in ("checkpoints", "alerts", "rounds", "audit"):
+                self._db.execute(f"DELETE FROM {table}")
+            self._db.commit()
+
+    def audit_events(self, actions: set[str] | None = None) -> list[dict[str, Any]]:
+        """Audit entries in order (id, action, data, at), optionally only some actions. Read-only."""
+        with self._lock:
+            rows = self._db.execute("SELECT id,at,action,data FROM audit ORDER BY id").fetchall()
+        return [{"id": r["id"], "at": r["at"], "action": r["action"], "data": json.loads(r["data"])}
+                for r in rows if actions is None or r["action"] in actions]
+
     # ---- audit -------------------------------------------------------
     def audit(self, actor: str, action: str, data: dict[str, Any]) -> None:
         with self._lock:

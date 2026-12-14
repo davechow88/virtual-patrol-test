@@ -15,3 +15,5 @@ deploy/frigate/backup*
 deploy/frigate/go2rtc_homekit.yml
 dist/
 .env
+deploy/frigate/.search_stats.json
+**/frigate/.*

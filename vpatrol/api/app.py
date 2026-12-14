@@ -2,16 +2,20 @@
 from __future__ import annotations
 
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import cv2
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from vpatrol.contracts import SiteCfg, check_name
 from vpatrol.detection.base import Detector
+from vpatrol.detection.scripted import ScriptedDetector
+from vpatrol.lab.api import LabContext
+from vpatrol.lab.api import build_router as build_lab_router
 from vpatrol.notify.base import RATE_LIMITED
 from vpatrol.patrol.engine import PatrolEngine, render_view
 from vpatrol.reports.daily import build_daily_report
@@ -22,6 +26,7 @@ STATIC = Path(__file__).parent / "static"
 
 class ClockBody(BaseModel):
     simulate: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # None = real time
+    speed: float = Field(default=1.0, ge=1.0, le=600.0)  # >1 = fast-forward: lab mode only, needs the lab token
     by: str = Field(default="operator", min_length=1, max_length=64, pattern=r"\S")
 
 
@@ -34,8 +39,13 @@ class AckBody(BaseModel):
     note: str = ""
 
 
-def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine, snap_dir: Path) -> FastAPI:
+def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine, snap_dir: Path,
+               lab: LabContext | None = None) -> FastAPI:
     app = FastAPI(title="Virtual Patrol (prototype)")
+    if lab is not None:
+        if not isinstance(det, ScriptedDetector):
+            raise ValueError("lab mode needs the scripted detector")
+        app.include_router(build_lab_router(lab, store, engine, snap_dir, det))
     app.mount("/snapshots", StaticFiles(directory=str(snap_dir)), name="snapshots")
 
     @app.get("/")
@@ -78,9 +88,20 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
                 "tours": tours}
 
     @app.post("/api/clock")
-    def set_clock(body: ClockBody) -> dict[str, object]:
-        engine.clock.simulate(body.simulate)
-        store.audit(body.by.strip(), "clock_simulated" if body.simulate else "clock_real", {"time": body.simulate})
+    def set_clock(body: ClockBody, x_lab_token: str | None = Header(default=None)) -> dict[str, object]:
+        if body.speed != 1.0:
+            if lab is None:
+                raise HTTPException(400, "fast-forward is only available in lab mode")
+            if not lab.token_ok(x_lab_token):
+                raise HTTPException(401, "lab token required")
+            if body.simulate is None:
+                raise HTTPException(422, "speed needs a start time (simulate)")
+        data: dict[str, object] = {"time": body.simulate}
+        if body.speed != 1.0:
+            data["speed"] = body.speed
+        with lab.mutex if lab is not None else nullcontext():   # not in the middle of a lab reset
+            engine.clock.simulate(body.simulate, body.speed)
+            store.audit(body.by.strip(), "clock_simulated" if body.simulate else "clock_real", data)
         return {"simulated": engine.clock.simulated, "site_time": engine.clock.now().strftime("%a %H:%M")}
 
     @app.get("/api/notifications")

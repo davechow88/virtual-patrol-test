@@ -42,6 +42,11 @@ class References:
     def _view(self, ref: ReferenceCfg) -> Rect | None:
         return self.site.camera(ref.camera).ptz_presets.get(ref.preset) if ref.preset else None
 
+    def clear(self) -> None:
+        """Forget every captured reference picture (lab reset)."""
+        for p in self.dir.glob("*.png"):
+            p.unlink(missing_ok=True)
+
     def path(self, name: str) -> Path:
         return self.dir / f"{name}.png"
 

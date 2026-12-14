@@ -4,6 +4,7 @@ COPY pyproject.toml README.md ./
 COPY vpatrol ./vpatrol
 RUN pip install --no-cache-dir .
 COPY config ./config
+COPY lab ./lab
 
 COPY deploy ./deploy
 EXPOSE 8080
