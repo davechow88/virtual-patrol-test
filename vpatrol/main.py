@@ -24,6 +24,7 @@ from vpatrol.notify.mail import EmailChannel, MailConfigError, MultiChannel, Smt
 from vpatrol.notify.telegram import TelegramChannel
 from vpatrol.patrol.engine import PatrolEngine
 from vpatrol.patrol.schedule import ScheduleManager
+from vpatrol.ptz.onvif import OnvifPtz
 from vpatrol.realcams import real_camera_ids
 from vpatrol.reports.mailer import ReportMailer
 from vpatrol.store.db import Store
@@ -101,10 +102,13 @@ def main() -> None:
         det = LiteDetector(site, mqtt_host=mqtt_host)
     det.start()
     notifier = make_notifier(store, lab_mode=lab is not None)
-    engine = PatrolEngine(site, det, store, snaps, notifier=notifier, describer=make_describer(lab is not None))
+    ptz = None if lab is not None else OnvifPtz.from_env(site, real_camera_ids(site))
+    engine = PatrolEngine(site, det, store, snaps, notifier=notifier, describer=make_describer(lab is not None),
+                          ptz=ptz)
     store.audit("system", "started", {"detector": a.detector, "site": site.site,
                                       "notifications": notifier.status()["recipients"],
-                                      "real_cameras": [] if lab is not None else real_camera_ids(site)})
+                                      "real_cameras": [] if lab is not None else real_camera_ids(site),
+                                      "ptz_cameras": sorted(ptz.camera_ids()) if ptz else []})
     if lab is not None:
         store.audit("lab", "lab_started", {"detector": "scripted"})
     auth = None if lab is not None else AuthService(store, secure_cookie=os.environ.get("VP_COOKIE_SECURE") == "1")

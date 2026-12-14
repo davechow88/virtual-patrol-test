@@ -33,6 +33,9 @@ cameras:
       left:   [0.0, 0.0, 0.55, 1.0]
       centre: [0.22, 0.0, 0.78, 1.0]
       right:  [0.45, 0.0, 1.0, 1.0]
+    # Only used if cam4 is a REAL ONVIF camera with real PTZ switched on (README "Real PTZ"): the camera's own
+    # preset number for each view. Ignored for the simulated camera.
+    ptz_tokens: { left: "1", centre: "2", right: "3" }
     zones: { fence_line: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] }
 
 tours:

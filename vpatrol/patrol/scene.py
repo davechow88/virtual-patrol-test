@@ -34,13 +34,16 @@ class References:
     def __init__(self, site: SiteCfg, folder: str | Path):
         self.site = site
         self.dir = Path(folder)
+        self.physical_cameras: set[str] = set()   # really-moving cameras: the preset is the whole picture
         self.dir.mkdir(parents=True, exist_ok=True)
 
     def _cfg(self, name: str) -> ReferenceCfg:
         return self.site.references[name]
 
     def _view(self, ref: ReferenceCfg) -> Rect | None:
-        return self.site.camera(ref.camera).ptz_presets.get(ref.preset) if ref.preset else None
+        if ref.preset and ref.camera not in self.physical_cameras:
+            return self.site.camera(ref.camera).ptz_presets.get(ref.preset)
+        return None
 
     def clear(self) -> None:
         """Forget every captured reference picture (lab reset)."""

@@ -18,6 +18,25 @@ class CameraCfg(BaseModel):
     name: str
     zones: dict[str, list[Point]] = Field(default_factory=dict)
     ptz_presets: dict[str, Rect] = Field(default_factory=dict)
+    # Only for a REAL ONVIF camera: preset name -> the camera's own preset token. Moves the camera for real.
+    ptz_tokens: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("ptz_tokens", mode="before")
+    @classmethod
+    def _tokens_text(cls, v: object) -> object:
+        # YAML turns an unquoted 1 into a number; the camera's preset number is text to us
+        if isinstance(v, dict):
+            return {k: str(t) if isinstance(t, int) and not isinstance(t, bool) else t for k, t in v.items()}
+        return v
+
+    @model_validator(mode="after")
+    def _tokens_match(self) -> "CameraCfg":
+        for name, tok in self.ptz_tokens.items():
+            if name not in self.ptz_presets:
+                raise ValueError(f"camera {self.id}: ptz_tokens names unknown preset {name!r}")
+            if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", str(tok)):
+                raise ValueError(f"camera {self.id}: preset token for {name!r} has unusual characters")
+        return self
 
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")

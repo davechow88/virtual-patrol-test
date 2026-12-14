@@ -79,7 +79,8 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
             cams.append({"id": c.id, "name": c.name, "online": st.online, "last_frame_at": st.last_frame_at,
                          "objects": sum(1 for d in st.detections if d.label != "motion"),
                          "motion": sum(1 for d in st.detections if d.label == "motion"),
-                         "presets": list(c.ptz_presets), "real": c.id in real_ids})
+                         "presets": list(c.ptz_presets), "real": c.id in real_ids,
+                         "ptz": engine.ptz.controls(c.id)})
         return {"site": site.site, "cameras": cams, "current": engine.current,
                 "tours": [{"id": t.id, "name": t.name, "every_seconds": t.every_seconds} for t in site.tours],
                 "open_alerts": len(store.alerts("open"))}

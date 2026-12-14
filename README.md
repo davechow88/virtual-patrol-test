@@ -150,7 +150,18 @@ By default the four cameras are simulated clips. A camera can be switched to a *
 3. `docker compose up -d --build`, then check that the tile shows the camera with a REAL badge. If it says NO VIDEO, run `docker compose logs cameras` (passwords are masked in these logs).
 4. Capture the reference pictures again from the real scene, and redraw the zones for that camera in `config/site.yaml` (the sample zones fit the sample clips, not your camera).
 
-Notes: the camera and your PC must be on the same network (Docker Desktop can reach your LAN). A password appears inside the `cameras` container's process list, which only people with Docker access on your PC can see. AI descriptions, Telegram and email send pictures of what the camera sees, so enable them for real footage only with the same approval. Real PTZ (ONVIF) movement is not built: PTZ presets are still virtual crops of the picture. Not available in lab mode.
+Notes: the camera and your PC must be on the same network (Docker Desktop can reach your LAN). A password appears inside the `cameras` container's process list, which only people with Docker access on your PC can see. AI descriptions, Telegram and email send pictures of what the camera sees, so enable them for real footage only with the same approval. Real PTZ movement is a separate, second opt-in: see "Real PTZ". Without it, PTZ presets are virtual crops of the picture. Not available in lab mode.
+
+## Real PTZ: moving a real camera (optional, off by default)
+
+For a REAL camera with pan/tilt/zoom, a patrol checkpoint with a `preset:` can physically move the camera to that saved view (ONVIF `GotoPreset`), wait for it to settle, then judge the picture. Only moving to a preset the camera already has is supported: the system never creates, changes or deletes presets and never moves the camera in any other way. Moving a camera changes what it records, so it needs its own approval, separate from connecting the picture.
+
+1. Save the views on the camera itself (its web page or app) and note each preset's number.
+2. In `config/site.yaml`, give the camera `ptz_presets` (names, as for the simulated one) and `ptz_tokens` mapping each name to the camera's preset number, e.g. `ptz_tokens: { left: "1", right: "3" }`. The crop rectangles are ignored for a really moving camera: the whole picture at that view is judged, so redraw its `zones` for what the camera sees at that view and recapture reference pictures after the camera has moved there.
+3. In `.env`: `VP_REAL_PTZ_OK=yes`, and for the camera `VP_CAM4_ONVIF_URL` (usually `http://192.168.1.20/onvif/device_service`, check the manual), `VP_CAM4_ONVIF_USER`, `VP_CAM4_ONVIF_PASSWORD` (CAM1 to CAM4 all work; optional `VP_CAM4_ONVIF_PROFILE`, `VP_PTZ_SETTLE_S`). The camera must also be a REAL camera (see above). The address must be on your local network (private IP, a name without dots or `.local`); anything else is refused, and the console log says why (it never prints passwords).
+4. `docker compose up -d --build`. The camera tile shows a **PTZ** badge. If the camera cannot be moved, the checkpoint raises an alert "ptz_move" instead of judging a view it cannot be sure of.
+
+Notes: the ONVIF password lives in the patrol app's environment (unlike the picture address, which only the camera bridge sees); use a camera user restricted as far as the camera allows. The camera clock should be roughly right (ONVIF logins include a timestamp). Tested only against a simulated ONVIF camera; real cameras differ, so try one camera first, with someone watching, outside patrol hours. Not available in lab mode.
 
 ## Lab mode (hosted course sandbox)
 
@@ -180,5 +191,5 @@ A small, separate stack for teaching: no ffmpeg, MediaMTX, MQTT or Frigate, and 
 
 - Frigate on CPU (no GPU here): fine for 4 cameras at 5 fps, about 70% of 4 cores.
 - Alerts go to the console and, if configured, Telegram. No email yet. Alerts are not re-sent if nobody acknowledges them.
-- Virtual PTZ only; real ONVIF PTZ not wired. Real cameras: see "Real cameras" (no automatic deletion of old pictures yet).
+- Real PTZ: ONVIF GotoPreset only, tested against a simulated camera. Real cameras: see "Real cameras" (no automatic deletion of old pictures yet).
 - Logins are local to this console (no single sign-on, no two-factor yet).

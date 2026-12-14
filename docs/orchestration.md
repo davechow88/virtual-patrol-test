@@ -67,8 +67,8 @@ Agreed order of what is next:
 1. ~~**#5 login and roles**~~ DONE, see README "Logins and roles" (operator acknowledges exceptions; admin changes settings; audit log records real user names)
 2. ~~**Console schedule editor**~~ DONE (timings only, audited, admin only, saved in the database); see README "Editing the patrol schedule"
 3. ~~**#4 AI descriptions**~~ local model (Ollama) built, opt-in, background; Claude API deliberately NOT built (needs a PDPA/consent decision by David)
-4. **#3 real cameras**: RTSP bridge DONE (README "Real cameras"; tested only against a fake camera). NOT built: real ONVIF PTZ, automatic deletion of old snapshots (needed for PDPA with real footage). Any real connection needs David's approval each time.
-5. ~~**#6 emailed daily report; email alerts**~~ DONE (SMTP, opt-in via .env; see README "Email"). Remaining: #3 leftovers (ONVIF PTZ, retention)
+4. **#3 real cameras**: RTSP bridge DONE (README "Real cameras"; tested only against a fake camera). ONVIF PTZ (GotoPreset only) built, tested only against a fake camera (README "Real PTZ"). NOT built: automatic deletion of old snapshots (needed for PDPA with real footage). Any real connection needs David's approval each time.
+5. ~~**#6 emailed daily report; email alerts**~~ DONE (SMTP, opt-in via .env; see README "Email"). Remaining: #3 leftover (retention)
 
 ## Where things are
 

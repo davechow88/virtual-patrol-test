@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import threading
 import time
@@ -18,6 +19,7 @@ from vpatrol.contracts import (
     CameraState,
     CheckpointCfg,
     CheckpointResult,
+    CheckResult,
     SceneMatches,
     SiteCfg,
     TourCfg,
@@ -29,11 +31,20 @@ from vpatrol.notify.base import AlertNotice, Notifier
 from vpatrol.patrol.checks import evaluate, to_view
 from vpatrol.patrol.clock import SiteClock
 from vpatrol.patrol.scene import References
+from vpatrol.ptz.base import NullPtz, PtzController, PtzError
 from vpatrol.store.db import Store
 
 log = logging.getLogger("patrol")
 PTZ_SETTLE_S = 1.0     # detection ignored while the (virtual) PTZ moves: avoids motion false alarms
 SAMPLE_EVERY_S = 0.5
+
+
+def physical_settle_s() -> float:
+    """How long to wait after a REAL camera is told to move (it must finish moving and refocus)."""
+    try:
+        return min(60.0, max(1.0, float(os.environ.get("VP_PTZ_SETTLE_S", "6"))))
+    except ValueError:
+        return 6.0
 
 
 class RoundAborted(Exception):
@@ -43,7 +54,8 @@ class RoundAborted(Exception):
 class PatrolEngine:
     def __init__(self, site: SiteCfg, detector: Detector, store: Store, snap_dir: str | Path,
                  time_scale: float = 1.0, clock: SiteClock | None = None, refs: References | None = None,
-                 describer: Describer | None = None, notifier: Notifier | None = None):
+                 describer: Describer | None = None, notifier: Notifier | None = None,
+                 ptz: PtzController | None = None):
         self.site, self.det, self.store = site, detector, store
         self.snap_dir = Path(snap_dir)
         self.snap_dir.mkdir(parents=True, exist_ok=True)
@@ -54,6 +66,9 @@ class PatrolEngine:
             DescribeWorker(self.describer, store) if describer is not None and not isinstance(describer, NullDescriber)
             else None)
         self.notifier = notifier
+        self.ptz: PtzController = ptz or NullPtz()
+        # a physically moved camera shows the whole picture at each preset: no virtual crop for it
+        self.refs.physical_cameras = {c.id for c in site.cameras if self.ptz.controls(c.id)}
         self.next_due: dict[str, float] = {}
         self.scale = time_scale
         self._manual: queue.Queue[str] = queue.Queue()
@@ -174,8 +189,29 @@ class PatrolEngine:
         started = time.time()
         active = self.clock.active_windows()  # rules are judged by the site time when the checkpoint starts
         scene_refs = [c.scene_matches for c in cp.checks if isinstance(c, SceneMatches)]
-        if cp.preset:
+        physical = bool(cp.preset) and self.ptz.controls(cp.camera)
+        move_err: str | None = None
+        if physical:
+            assert cp.preset is not None
+            try:
+                self.ptz.goto(cp.camera, cp.preset)
+            except Exception as err:
+                move_err = str(err) if isinstance(err, PtzError) else f"move failed ({type(err).__name__})"
+                log.warning("PTZ %s/%s: %s", cp.camera, cp.preset, move_err)
+            else:
+                self._sleep(physical_settle_s() * self.scale)   # the real camera is moving: samples discarded
+        elif cp.preset:
             self._sleep(PTZ_SETTLE_S * self.scale)  # "moving" — samples discarded
+        elif self.ptz.controls(cp.camera):   # a moving camera must be told where to look
+            move_err = "this checkpoint has no preset, so which view the camera is in is not known"
+        if move_err is not None:   # we do not know what the camera is looking at: judge nothing else
+            st = self.det.state(cp.camera)
+            snap = self._snapshot(rid, seq, cp, st)
+            res = [CheckResult(check="ptz_move", passed=False,
+                               detail=f"camera view not confirmed ({cp.preset or 'no preset'}): {move_err}")]
+            return CheckpointResult(round_id=rid, seq=seq, camera=cp.camera, preset=cp.preset,
+                                    started_at=started, finished_at=time.time(), passed=False,
+                                    results=res, snapshot=snap)
         samples: list[CameraState] = []
         frames: list[np.ndarray] = []
         end = time.time() + cp.dwell_seconds * self.scale
@@ -193,7 +229,10 @@ class PatrolEngine:
             # lowest difference across the dwell: someone walking past is ignored, a lasting change is not
             vals = [v for v in (self.refs.score(ref, f) for f in frames) if v is not None]
             scores[ref] = min(vals) if vals else None
-        results = evaluate(cp.checks, samples, cam, cp.preset, active, scores)
+        eval_cam = cam.model_copy(update={"ptz_presets": {}}) if physical else cam
+        results = evaluate(cp.checks, samples, eval_cam, cp.preset, active, scores)
+        if physical:
+            results.insert(0, CheckResult(check="ptz_move", passed=True, detail=f"moved to view {cp.preset}"))
         # draw the sample with the most objects, so the snapshot shows what triggered the alert
         evidence = max(samples, key=lambda s: sum(d.label != "motion" for d in s.detections))
         snap = self._snapshot(rid, seq, cp, evidence)
@@ -205,7 +244,8 @@ class PatrolEngine:
         frame = self.det.frame(cp.camera)
         if frame is None:
             return None
-        view = self.site.camera(cp.camera).ptz_presets.get(cp.preset) if cp.preset else None
+        view = (self.site.camera(cp.camera).ptz_presets.get(cp.preset)
+                if cp.preset and not self.ptz.controls(cp.camera) else None)
         img = render_view(frame, view, st, self.site.timezone)
         name = f"r{rid:05d}_{seq:02d}_{cp.camera}{'_' + cp.preset if cp.preset else ''}.jpg"
         cv2.imwrite(str(self.snap_dir / name), img)
