@@ -118,6 +118,16 @@ The console needs a sign-in (the live camera view and snapshots too). Lab mode i
 
 Admins can change patrol **timings** in the console (Schedule panel, "Edit timings"): each time window's start, end and days, and how often each patrol runs and during which windows. Changes apply at once, are saved on the server (they survive restarts and rebuilds, and `config/site.yaml` is not touched) and are written to the audit log with before and after values and who made them. "Restore config file values" goes back to the YAML. Operators can see the schedule but not edit it. Adding or removing windows, patrols, checkpoints or rules is still done in `config/site.yaml`. The shortest interval you can set in the console is 30 seconds. Not available in lab mode.
 
+## AI descriptions of alert pictures (optional, off by default)
+
+A small vision model running **on your own machine** can add a one or two sentence description to each new exception ("a person standing near the door"). The picture is sent only to the model container on your own computer. Nothing goes to the internet at patrol time, and the console refuses any address that is not a local service.
+
+- **Turn on:** in your `.env` set `VP_DESCRIBER=ollama`. Start with `docker compose --profile ai up -d --build`, then once run `docker compose exec ollama ollama pull moondream` (about 1.7 GB, needs internet only for that download).
+- It runs in the background: the exception and its phone alert appear straight away, and the description is added to the exception in the console when the model finishes (seconds on a strong PC, up to a minute or more on a weak one). The phone alert is not re-sent with it.
+- Descriptions are written to the audit log. The model is told not to guess identity, age or ethnicity, but small models can be wrong: treat the text as a hint, the picture as the evidence.
+- A CPU-only PC is slow and uses extra RAM while describing. If it struggles, leave this off.
+- Not available in lab mode. Sending pictures to an outside AI service (for example the Claude API) is a different step that needs a privacy and consent decision first, and is not built.
+
 ## Lab mode (hosted course sandbox)
 
 A small, separate stack for teaching: no ffmpeg, MediaMTX, MQTT or Frigate, and **nothing changes in normal use**. Everything here is off unless `VP_LAB_MODE=1`, and the normal `docker compose up` is untouched.

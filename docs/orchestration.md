@@ -66,7 +66,7 @@ Built per the brief (everything off unless `VP_LAB_MODE=1`; normal `docker compo
 Agreed order of what is next:
 1. ~~**#5 login and roles**~~ DONE, see README "Logins and roles" (operator acknowledges exceptions; admin changes settings; audit log records real user names)
 2. ~~**Console schedule editor**~~ DONE (timings only, audited, admin only, saved in the database); see README "Editing the patrol schedule"
-3. **#4 AI descriptions** (a `Describer` seam and an alert `description` field already exist; model choice undecided)
+3. ~~**#4 AI descriptions**~~ local model (Ollama) built, opt-in, background; Claude API deliberately NOT built (needs a PDPA/consent decision by David)
 4. **#3 real RTSP/ONVIF cameras and PTZ** (needs David's approval before any real connection)
 5. **#6 emailed daily report**; email alerts
 

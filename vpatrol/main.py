@@ -11,6 +11,8 @@ import uvicorn
 from vpatrol.api.app import create_app
 from vpatrol.auth.service import AuthService
 from vpatrol.contracts import load_site
+from vpatrol.describe.base import Describer
+from vpatrol.describe.ollama import DEFAULT_MODEL, DEFAULT_URL, DescriberConfigError, OllamaDescriber
 from vpatrol.detection.base import Detector
 from vpatrol.detection.lite import LiteDetector
 from vpatrol.detection.scripted import ScriptedDetector
@@ -21,6 +23,17 @@ from vpatrol.notify.telegram import TelegramChannel
 from vpatrol.patrol.engine import PatrolEngine
 from vpatrol.patrol.schedule import ScheduleManager
 from vpatrol.store.db import Store
+
+
+def make_describer(lab_mode: bool) -> Describer | None:
+    """Local vision model (Ollama) for alert descriptions. Off unless VP_DESCRIBER=ollama; never in lab mode."""
+    if lab_mode or os.environ.get("VP_DESCRIBER", "").strip().lower() != "ollama":
+        return None
+    try:
+        return OllamaDescriber(os.environ.get("VP_OLLAMA_URL") or DEFAULT_URL,
+                               os.environ.get("VP_OLLAMA_MODEL") or DEFAULT_MODEL)
+    except DescriberConfigError as e:
+        raise SystemExit(str(e)) from None
 
 
 def make_notifier(store: Store, lab_mode: bool) -> Notifier:
@@ -65,7 +78,7 @@ def main() -> None:
         det = LiteDetector(site, mqtt_host=mqtt_host)
     det.start()
     notifier = make_notifier(store, lab_mode=lab is not None)
-    engine = PatrolEngine(site, det, store, snaps, notifier=notifier)
+    engine = PatrolEngine(site, det, store, snaps, notifier=notifier, describer=make_describer(lab is not None))
     store.audit("system", "started", {"detector": a.detector, "site": site.site,
                                       "notifications": notifier.status()["recipients"]})
     if lab is not None:

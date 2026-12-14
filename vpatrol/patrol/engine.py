@@ -23,6 +23,7 @@ from vpatrol.contracts import (
     TourCfg,
 )
 from vpatrol.describe.base import Describer, NullDescriber
+from vpatrol.describe.worker import DescribeWorker
 from vpatrol.detection.base import Detector
 from vpatrol.notify.base import AlertNotice, Notifier
 from vpatrol.patrol.checks import evaluate, to_view
@@ -49,6 +50,9 @@ class PatrolEngine:
         self.clock = clock or SiteClock(site)
         self.refs = refs or References(site, self.snap_dir.parent / "references")
         self.describer: Describer = describer or NullDescriber()
+        self.describe_worker: DescribeWorker | None = (
+            DescribeWorker(self.describer, store) if describer is not None and not isinstance(describer, NullDescriber)
+            else None)
         self.notifier = notifier
         self.next_due: dict[str, float] = {}
         self.scale = time_scale
@@ -60,10 +64,14 @@ class PatrolEngine:
         self._thread = threading.Thread(target=self._loop, daemon=True, name="patrol")
 
     def start(self) -> None:
+        if self.describe_worker is not None:
+            self.describe_worker.start()
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        if self.describe_worker is not None:
+            self.describe_worker.stop()
 
     def trigger(self, tour_id: str) -> None:
         self._tour(tour_id)  # validate
@@ -216,12 +224,9 @@ class PatrolEngine:
             if self.store.open_alert_exists(key_cam, r.check):
                 continue
             desc = None
-            if res.snapshot:
-                try:
-                    desc = self.describer.describe(self.snap_dir / res.snapshot, f"{key_cam}: {r.detail}")
-                except Exception:
-                    log.exception("describer failed; alert raised without a description")
             aid = self.store.raise_alert(key_cam, r.check, r.detail, res.snapshot, rid, desc)
+            if res.snapshot and self.describe_worker is not None:   # described in the background, added when ready
+                self.describe_worker.submit(aid, self.snap_dir / res.snapshot, f"{key_cam}: {r.detail}")
             log.warning("ALERT %s %s: %s", key_cam, r.check, r.detail)
             if self.notifier is not None:  # only genuinely new exceptions get here, never repeats
                 try:

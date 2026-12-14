@@ -144,6 +144,11 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
             return {"configured": False, "channel": None, "recipients": 0, "sent": 0, "failed": 0, "last": None}
         return engine.notifier.status()
 
+    @app.get("/api/describer")
+    def describer_status() -> dict[str, object]:
+        w = engine.describe_worker
+        return w.status() if w is not None else {"enabled": False}
+
     @app.post("/api/notifications/test")
     def notifications_test(body: CaptureBody, request: Request) -> dict[str, object]:
         if engine.notifier is None or not engine.notifier.configured:

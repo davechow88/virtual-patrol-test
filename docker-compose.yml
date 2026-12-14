@@ -39,6 +39,10 @@ services:
       VP_TELEGRAM_TOKEN: ${VP_TELEGRAM_TOKEN:-}
       VP_TELEGRAM_CHATS: ${VP_TELEGRAM_CHATS:-}
       VP_PUBLIC_URL: ${VP_PUBLIC_URL:-}
+      # AI descriptions of alert pictures by a model on this machine (see README, AI descriptions). Off by default.
+      VP_DESCRIBER: ${VP_DESCRIBER:-}
+      VP_OLLAMA_URL: ${VP_OLLAMA_URL:-}
+      VP_OLLAMA_MODEL: ${VP_OLLAMA_MODEL:-}
     volumes:
       - vpatrol-data:/app/var
     ports:
@@ -46,5 +50,13 @@ services:
     depends_on: [frigate]
     restart: unless-stopped
 
+  ollama:             # local vision model for AI descriptions; only starts with: docker compose --profile ai up -d
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
 volumes:
   vpatrol-data:
+  ollama-models:

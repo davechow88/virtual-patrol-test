@@ -245,6 +245,8 @@ class Store:
                                       "snapshot": d.get("snapshot"), "round_id": d.get("round"),
                                       "status": "open", "acked_by": None, "note": None,
                                       "description": d.get("description")}
+            elif a == "alert_described" and d["alert"] in alerts:
+                alerts[d["alert"]]["description"] = d["description"]
             elif a == "alert_acknowledged" and d["alert"] in alerts:
                 alerts[d["alert"]].update(status="acknowledged", acked_by=r["actor"], note=d["note"])
             elif a == "alert_resolved" and d["alert"] in alerts:
@@ -346,6 +348,15 @@ class Store:
                                {"alert": aid, "camera": camera, "check": check, "detail": detail,
                                 "snapshot": snapshot, "round": round_id, "description": description})
         return aid
+
+    def set_alert_description(self, aid: int, text: str) -> bool:
+        """Add an AI description to an alert that has none yet. False if the alert is gone or already has one."""
+        with self._lock:
+            cur = self._db.execute("UPDATE alerts SET description=? WHERE id=? AND description IS NULL", (text, aid))
+            if not cur.rowcount:
+                return False
+            self._audit_locked("describer", "alert_described", {"alert": aid, "description": text})
+        return True
 
     def ack_alert(self, aid: int, by: str, note: str) -> str:
         """Returns "ok", "not_found" or "not_open". Resolved alerts can still be acknowledged."""
