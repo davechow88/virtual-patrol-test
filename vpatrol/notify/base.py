@@ -11,7 +11,7 @@ import queue
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -35,6 +35,7 @@ class AlertNotice:
     simulated: bool = False
     description: str | None = None
     snapshot: Path | None = None
+    followup: bool = False     # a later message carrying only the AI description of an alert already sent
 
 
 class Channel(Protocol):
@@ -50,6 +51,12 @@ def format_notice(n: AlertNotice, console_url: str | None = None) -> str:
     lines = []
     if n.simulated:
         lines.append("TEST: simulated clock, not a real event")
+    if n.followup:
+        lines += [f"AI description of the alert at {n.site}", f"{n.camera} · {n.check}", f"Site time: {n.site_time}",
+                  n.description or ""]
+        if console_url:
+            lines.append(f"Console: {console_url}")
+        return "\n".join(lines)
     lines += [f"Exception at {n.site}", f"{n.camera} · {n.check}", n.detail, f"Site time: {n.site_time}"]
     if n.description:
         lines.append(n.description)
@@ -88,6 +95,11 @@ class Notifier:
     def submit(self, notice: AlertNotice) -> None:
         if self.channel is not None:
             self._q.put(notice)
+
+    def submit_description(self, notice: AlertNotice, text: str) -> None:
+        """The AI description arrived after the alert was sent: send it on as a short follow-up message."""
+        if self.channel is not None:
+            self._q.put(replace(notice, description=text, followup=True, snapshot=None))
 
     def wait_idle(self, timeout: float = 5.0) -> None:
         """For tests: wait until queued notices were handled."""
@@ -135,6 +147,8 @@ class Notifier:
         while self._sent and now - self._sent[0] > self.window_s:
             self._sent.popleft()
         if len(self._sent) >= self.max_per_window:
+            if n.followup:
+                return   # a description is a nicety: never the one that triggers the "too many" notice
             if not self._muted:
                 self._muted = True
                 reached, err = self.channel.send(
@@ -142,8 +156,9 @@ class Notifier:
                     "for a while. Check the console.")
                 self._record("rate_limit_notice", reached, err)
             return
-        self._muted = False
+        if not n.followup:
+            self._muted = False
         self._sent.append(now)
         photo = n.snapshot if n.snapshot and n.snapshot.exists() else None
         reached, err = self.channel.send(format_notice(n, self.console_url), photo)
-        self._record("alert", reached, err, alert_id=n.alert_id)
+        self._record("alert_description" if n.followup else "alert", reached, err, alert_id=n.alert_id)

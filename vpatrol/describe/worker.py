@@ -8,7 +8,9 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from vpatrol.describe.base import Describer
 from vpatrol.store.db import Store
@@ -20,7 +22,8 @@ MAX_QUEUE = 20
 class DescribeWorker:
     def __init__(self, describer: Describer, store: Store, label: str = "local model"):
         self.describer, self.store, self.label = describer, store, label
-        self._q: queue.Queue[tuple[int, Path, str]] = queue.Queue(MAX_QUEUE)
+        self._q: queue.Queue[tuple[int, Path, str, Any]] = queue.Queue(MAX_QUEUE)
+        self.on_described: Callable[[Any, str], None] | None = None   # called with (what was sent, the text)
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True, name="describe")
         self.described = self.failed = self.dropped = 0
@@ -32,9 +35,9 @@ class DescribeWorker:
     def stop(self) -> None:
         self._stop.set()
 
-    def submit(self, alert_id: int, snapshot: Path, context: str) -> bool:
+    def submit(self, alert_id: int, snapshot: Path, context: str, notice: Any = None) -> bool:
         try:
-            self._q.put_nowait((alert_id, snapshot, context))
+            self._q.put_nowait((alert_id, snapshot, context, notice))
             return True
         except queue.Full:
             self.dropped += 1      # a backlog of old pictures is worth less than keeping the patrol moving
@@ -47,13 +50,18 @@ class DescribeWorker:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                aid, snap, ctx = self._q.get(timeout=1)
+                aid, snap, ctx, notice = self._q.get(timeout=1)
             except queue.Empty:
                 continue
             try:
                 text = self.describer.describe(snap, ctx)
                 if text and self.store.set_alert_description(aid, text):
                     self.described += 1
+                    if notice is not None and self.on_described is not None:
+                        try:
+                            self.on_described(notice, text)
+                        except Exception as e:   # a phone message that fails must not undo the description
+                            log.warning("follow-up for alert %s failed (%s)", aid, type(e).__name__)
             except BaseException as e:   # nothing a model or its server does may kill this thread
                 self.failed += 1
                 # type only: error text could carry addresses or response bodies

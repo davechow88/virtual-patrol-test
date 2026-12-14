@@ -204,3 +204,37 @@ def test_make_describer_env_and_lab(monkeypatch):
     monkeypatch.setenv("VP_OLLAMA_URL", "http://example.com:11434")
     with pytest.raises(SystemExit):
         make_describer(False)
+
+
+def test_clean_cuts_at_last_full_sentence():
+    t = "The image shows a hall with a person walking. " * 12
+    out = clean(t)
+    assert out.endswith(".") and len(out) <= 400
+    assert clean("Short and cut") == "Short and cut"
+
+
+def test_description_follow_up_goes_to_phone_once(tmp_path, ollama):
+    import httpx
+
+    from vpatrol.notify.base import AlertNotice, Notifier
+    from vpatrol.notify.telegram import TelegramChannel
+    sent = []
+
+    def handler(req):
+        sent.append((req.url.path.rsplit("/", 1)[-1], req.content.decode("latin-1")))
+        return httpx.Response(200, json={"ok": True})
+    ch = TelegramChannel("1:T", ["111"], httpx.Client(transport=httpx.MockTransport(handler)))
+    s = Store(tmp_path / "w.db")
+    n = Notifier(s, ch)
+    aid = s.raise_alert("cam1", "x", "d", "s.jpg", 1)
+    w = DescribeWorker(OllamaDescriber(ollama.url), s)
+    w.on_described = n.submit_description
+    w.start()
+    notice = AlertNotice(aid, "Site", "cam1", "x", "d", "Fri 02:00")
+    w.submit(aid, snap(tmp_path), "cam1: d", notice)
+    w.submit(aid + 99, snap(tmp_path), "cam1: d", notice)       # alert gone: no description, no message
+    assert wait_for(lambda: s.alerts()[0]["description"])
+    n.wait_idle()
+    assert [m for m, _ in sent] == ["sendMessage"]
+    assert "A+person+stands+near+the+door." in sent[0][1] and "AI+description" in sent[0][1]
+    w.stop()

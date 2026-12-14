@@ -93,6 +93,8 @@ class PatrolEngine:
 
     def start(self) -> None:
         if self.describe_worker is not None:
+            if self.notifier is not None:
+                self.describe_worker.on_described = self.notifier.submit_description
             self.describe_worker.start()
             self.requeue_undescribed()
         self._thread.start()
@@ -287,14 +289,16 @@ class PatrolEngine:
                 continue
             desc = None
             aid = self.store.raise_alert(key_cam, r.check, r.detail, res.snapshot, rid, desc)
+            notice = AlertNotice(
+                aid, self.site.site, key_cam, r.check, r.detail, self.site_time_label(),
+                self.clock.simulated, desc, self.snap_dir / res.snapshot if res.snapshot else None)
             if res.snapshot and self.describe_worker is not None:   # described in the background, added when ready
-                self.describe_worker.submit(aid, self.snap_dir / res.snapshot, f"{key_cam}: {r.detail}")
+                self.describe_worker.submit(aid, self.snap_dir / res.snapshot, f"{key_cam}: {r.detail}",
+                                            notice if self.notifier is not None else None)
             log.warning("ALERT %s %s: %s", key_cam, r.check, r.detail)
             if self.notifier is not None:  # only genuinely new exceptions get here, never repeats
                 try:
-                    self.notifier.submit(AlertNotice(
-                        aid, self.site.site, key_cam, r.check, r.detail, self.site_time_label(),
-                        self.clock.simulated, desc, self.snap_dir / res.snapshot if res.snapshot else None))
+                    self.notifier.submit(notice)
                 except Exception:
                     log.exception("could not queue notification")
 

@@ -52,7 +52,15 @@ def clean(text: str) -> str:
     """Plain text only: control characters and invisible/format characters (zero-width, bidi overrides) become
     spaces, because picture text can steer the model and must not be able to reorder or hide what an operator reads."""
     t = " ".join("".join(" " if unicodedata.category(ch) in ("Cc", "Cf", "Cs") else ch for ch in text).split())
-    return t[:MAX_TEXT].rstrip()
+    return whole_sentences(t[:MAX_TEXT].rstrip()) if len(t) > MAX_TEXT else t
+
+
+def whole_sentences(text: str) -> str:
+    """If the text was cut off mid-sentence (length limit), keep only the complete sentences."""
+    if not text or text[-1] in ".!?":
+        return text
+    cut = max(text.rfind(". "), text.rfind("! "), text.rfind("? "))
+    return text[:cut + 1] if cut >= 20 else text
 
 
 class OllamaDescriber:
