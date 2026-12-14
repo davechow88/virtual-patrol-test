@@ -39,6 +39,16 @@ services:
       VP_TELEGRAM_TOKEN: ${VP_TELEGRAM_TOKEN:-}
       VP_TELEGRAM_CHATS: ${VP_TELEGRAM_CHATS:-}
       VP_PUBLIC_URL: ${VP_PUBLIC_URL:-}
+      # Email (alerts and the daily PDF report): set in .env, see .env.example. Empty = no email.
+      VP_SMTP_HOST: ${VP_SMTP_HOST:-}
+      VP_SMTP_PORT: ${VP_SMTP_PORT:-}
+      VP_SMTP_SECURITY: ${VP_SMTP_SECURITY:-}
+      VP_SMTP_USER: ${VP_SMTP_USER:-}
+      VP_SMTP_PASSWORD: ${VP_SMTP_PASSWORD:-}
+      VP_SMTP_FROM: ${VP_SMTP_FROM:-}
+      VP_EMAIL_ALERTS_TO: ${VP_EMAIL_ALERTS_TO:-}
+      VP_EMAIL_REPORT_TO: ${VP_EMAIL_REPORT_TO:-}
+      VP_REPORT_TIME: ${VP_REPORT_TIME:-}
       # AI descriptions of alert pictures by a model on this machine (see README, AI descriptions). Off by default.
       VP_DESCRIBER: ${VP_DESCRIBER:-}
       VP_OLLAMA_URL: ${VP_OLLAMA_URL:-}

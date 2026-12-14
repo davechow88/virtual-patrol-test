@@ -104,7 +104,7 @@
   <div>
     <section class="panel"><h2>Exceptions <span id="open-count"></span></h2>
       <div class="row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <span class="muted"><span id="notify-status"></span><br><span id="describer-status"></span></span><button class="secondary admin-only" id="notify-test" hidden>Send test message</button></div>
+        <span class="muted"><span id="notify-status"></span><br><span id="describer-status"></span><br><span id="report-status"></span></span><span><button class="secondary admin-only" id="notify-test" hidden>Send test message</button> <button class="secondary admin-only" id="report-send" hidden>Send report now</button></span></div>
       <div id="alerts"></div></section>
   </div>
 </main>
@@ -324,14 +324,25 @@ async function tick() { try { await status(); refreshImages(); } catch (e) {} }
 async function notifications() {
   const n = await j("/api/notifications");
   $("notify-status").textContent = n.configured
-    ? `Alerts to Telegram: ${n.recipients} recipient${n.recipients === 1 ? "" : "s"}` + (n.last && !n.last.ok ? " · LAST SEND FAILED" : "")
+    ? `Alerts via ${n.channel}: ${n.recipients} recipient${n.recipients === 1 ? "" : "s"}` + (n.last && !n.last.ok ? " · LAST SEND FAILED" : "")
     : "Alerts to phones: off (see README, Telegram alerts)";
   $("notify-test").hidden = !n.configured;
+  const rp = await j("/api/reports/email");
+  $("report-send").hidden = !rp.configured;
+  $("report-status").textContent = rp.configured
+    ? `Daily report emailed at ${rp.at} to ${rp.recipients} recipient${rp.recipients === 1 ? "" : "s"}` + (rp.last && !rp.last.ok ? " · LAST SEND FAILED" : "")
+    : "Daily report email: off (PDF link above still works)";
   const d = await j("/api/describer");
   $("describer-status").textContent = d.enabled
     ? `AI descriptions: on (${d.model}, on this machine)` + (d.queued ? ` · ${d.queued} waiting` : "") + (d.failed ? ` · ${d.failed} failed` : "")
     : "AI descriptions: off";
 }
+$("report-send").onclick = async () => {
+  if (!confirm("Email the last 24 hours report to everyone on the report list now?")) return;
+  try { const d = await j("/api/reports/email/send", { method: "POST" }); alert(d.status === "partial" ? `Report reached only ${d.reached} of ${d.recipients} recipients. Check the addresses.` : "Report sent."); }
+  catch (e) { alert(typeof e.detail === "string" ? e.detail : "Report NOT sent."); }
+  notifications(); audit();
+};
 $("notify-test").onclick = async () => {
   if (!confirm("Send a test message to everyone who receives alerts?")) return;
   try {

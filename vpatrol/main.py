@@ -5,6 +5,7 @@ import argparse
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
@@ -19,9 +20,11 @@ from vpatrol.detection.scripted import ScriptedDetector
 from vpatrol.lab.api import LabConfigError, context_from_env, lab_enabled
 from vpatrol.lab.scenarios import ScenarioRunner
 from vpatrol.notify.base import Notifier
+from vpatrol.notify.mail import EmailChannel, MailConfigError, MultiChannel, SmtpConfig
 from vpatrol.notify.telegram import TelegramChannel
 from vpatrol.patrol.engine import PatrolEngine
 from vpatrol.patrol.schedule import ScheduleManager
+from vpatrol.reports.mailer import ReportMailer
 from vpatrol.store.db import Store
 
 
@@ -38,8 +41,27 @@ def make_describer(lab_mode: bool) -> Describer | None:
 
 def make_notifier(store: Store, lab_mode: bool) -> Notifier:
     """Lab mode never makes outbound calls, so Telegram settings are ignored there."""
-    channel = None if lab_mode else TelegramChannel.from_env()
+    channels: list[Any] = []
+    if not lab_mode:
+        tg = TelegramChannel.from_env()
+        try:
+            em = EmailChannel.from_env(SmtpConfig.from_env())
+        except MailConfigError as e:
+            raise SystemExit(str(e)) from None
+        channels = [c for c in (tg, em) if c is not None]
+    channel = None if not channels else channels[0] if len(channels) == 1 else MultiChannel(channels)
     return Notifier(store, channel, os.environ.get("VP_PUBLIC_URL") or None)
+
+
+def make_report_mailer(lab_mode: bool, store: Store, engine: PatrolEngine, site: Any,
+                       snaps: Path) -> ReportMailer | None:
+    """Emailed daily report. Off unless SMTP and VP_EMAIL_REPORT_TO are set; never in lab mode."""
+    if lab_mode:
+        return None
+    try:
+        return ReportMailer.from_env(SmtpConfig.from_env(), store, engine.clock, site.site, snaps, site.timezone)
+    except MailConfigError as e:
+        raise SystemExit(str(e)) from None
 
 
 def main() -> None:
@@ -84,11 +106,14 @@ def main() -> None:
     if lab is not None:
         store.audit("lab", "lab_started", {"detector": "scripted"})
     auth = None if lab is not None else AuthService(store, secure_cookie=os.environ.get("VP_COOKIE_SECURE") == "1")
+    mailer = make_report_mailer(lab is not None, store, engine, site, snaps)
+    if mailer is not None:
+        mailer.start()
     sched = ScheduleManager(site, store, engine)
     if lab is None:
         sched.load_saved()      # timings changed in the console survive restarts
     engine.start()
-    app = create_app(site, det, store, engine, snaps, lab, auth, sched)
+    app = create_app(site, det, store, engine, snaps, lab, auth, sched, mailer)
     uvicorn.run(app, host="0.0.0.0", port=a.port, log_level="warning")
 
 

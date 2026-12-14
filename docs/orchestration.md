@@ -68,7 +68,7 @@ Agreed order of what is next:
 2. ~~**Console schedule editor**~~ DONE (timings only, audited, admin only, saved in the database); see README "Editing the patrol schedule"
 3. ~~**#4 AI descriptions**~~ local model (Ollama) built, opt-in, background; Claude API deliberately NOT built (needs a PDPA/consent decision by David)
 4. **#3 real RTSP/ONVIF cameras and PTZ** (needs David's approval before any real connection)
-5. **#6 emailed daily report**; email alerts
+5. ~~**#6 emailed daily report; email alerts**~~ DONE (SMTP, opt-in via .env; see README "Email"). Remaining: #3 real cameras (approval each time)
 
 ## Where things are
 

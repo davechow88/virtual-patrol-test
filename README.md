@@ -118,6 +118,17 @@ The console needs a sign-in (the live camera view and snapshots too). Lab mode i
 
 Admins can change patrol **timings** in the console (Schedule panel, "Edit timings"): each time window's start, end and days, and how often each patrol runs and during which windows. Changes apply at once, are saved on the server (they survive restarts and rebuilds, and `config/site.yaml` is not touched) and are written to the audit log with before and after values and who made them. "Restore config file values" goes back to the YAML. Operators can see the schedule but not edit it. Adding or removing windows, patrols, checkpoints or rules is still done in `config/site.yaml`. The shortest interval you can set in the console is 30 seconds. Not available in lab mode.
 
+## Email: alerts and the daily report (optional, off by default)
+
+Alerts can also go to email (with the picture attached), and the daily PDF report can be emailed every morning. Nothing is sent unless you fill in the mail server and list the recipients in `.env` (see `.env.example`); mail goes only to those addresses, each person gets their own message, and the SMTP password stays in `.env`.
+
+- **Alert emails:** set `VP_SMTP_HOST`, `VP_SMTP_FROM` (and `VP_SMTP_USER` / `VP_SMTP_PASSWORD` if your server needs a login) and `VP_EMAIL_ALERTS_TO`. It works alongside Telegram; "Send test message" in the console tests both. For Gmail or Outlook, use an app password.
+- **Daily report:** also set `VP_EMAIL_REPORT_TO`; it goes out once a day at `VP_REPORT_TIME` site time (default 07:00), covers the last 24 hours, is not re-sent after a restart, and is retried every 15 minutes (up to 8 times) if the mail server is down. The simulated demo clock never triggers it. Admins can test it with the "Send report now" button.
+- Connections use TLS with certificate checks (`starttls` or `ssl`). `VP_SMTP_SECURITY=none` is refused except for a mail server on this machine.
+- Every send, success or failure, is written to the audit log (counts and result only, never passwords or addresses).
+- Reports and alert pictures can show people. Until real cameras are used, they only show simulated footage; with real footage, only send them to people who are entitled to see it (PDPA).
+- Not available in lab mode.
+
 ## AI descriptions of alert pictures (optional, off by default)
 
 A small vision model running **on your own machine** can add a one or two sentence description to each new exception ("a person standing near the door"). The picture is sent only to the model container on your own computer. Nothing goes to the internet at patrol time, and the console refuses any address that is not a local service.

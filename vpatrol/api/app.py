@@ -22,6 +22,7 @@ from vpatrol.notify.base import RATE_LIMITED
 from vpatrol.patrol.engine import PatrolEngine, render_view
 from vpatrol.patrol.schedule import ScheduleManager
 from vpatrol.reports.daily import build_daily_report
+from vpatrol.reports.mailer import ReportMailer
 from vpatrol.store.db import Store
 
 STATIC = Path(__file__).parent / "static"
@@ -44,7 +45,7 @@ class AckBody(BaseModel):
 
 def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine, snap_dir: Path,
                lab: LabContext | None = None, auth: AuthService | None = None,
-               schedule_mgr: ScheduleManager | None = None) -> FastAPI:
+               schedule_mgr: ScheduleManager | None = None, mailer: ReportMailer | None = None) -> FastAPI:
     app = FastAPI(title="Virtual Patrol (prototype)")
     if auth is not None and lab is not None:
         raise ValueError("lab mode uses its own token and has no logins; do not enable both")
@@ -230,5 +231,23 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         pdf = build_daily_report(store, site.site, snap_dir, hours, site.timezone)
         return Response(pdf, media_type="application/pdf",
                         headers={"Content-Disposition": "inline; filename=patrol-report.pdf"})
+
+    @app.get("/api/reports/email")
+    def report_email_status() -> dict[str, object]:
+        return mailer.status() if mailer is not None else {"configured": False}
+
+    @app.post("/api/reports/email/send")
+    def report_email_send(request: Request) -> dict[str, object]:
+        """Admin: email the last 24 hours to the report recipients now (to test the setup)."""
+        if mailer is None:
+            raise HTTPException(409, "Emailed reports are not set up (see README: Email)")
+        ok, err = mailer.send_now(who(request, "console"))
+        if err and "wait" in err:
+            raise HTTPException(429, err)
+        if not ok:
+            raise HTTPException(502, f"Report not delivered ({err}). Check the SMTP settings.")
+        reached = mailer.last_reached()
+        return {"status": "sent" if reached == mailer.recipients else "partial", "reached": reached,
+                "recipients": mailer.recipients}
 
     return app
