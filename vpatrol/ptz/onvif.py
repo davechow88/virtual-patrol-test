@@ -34,6 +34,7 @@ from vpatrol.ptz.base import PtzError
 log = logging.getLogger("ptz")
 TIMEOUT_S = 8.0
 MAX_RESPONSE = 1_000_000
+REAL_GRACE_S = 180.0     # a camera missing from the bridge's list for less than this still counts as real
 MIN_GAP_S = 2.0          # at most one move per camera every 2 s
 _TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 _NUMBERISH = re.compile(r"(0[xX][0-9a-fA-F]*|[0-9]+)(\.(0[xX][0-9a-fA-F]*|[0-9]+))*\.?")
@@ -133,6 +134,7 @@ class OnvifPtz:
         self.cams, self.tokens = cams, tokens
         self._transport = transport
         self.real_now = real_now   # who is REAL right now: a camera switched back to simulated is never moved
+        self._last_real = {c: time.monotonic() for c in cams}
 
     # ---- setup -------------------------------------------------------------------------------------------
     @classmethod
@@ -175,7 +177,14 @@ class OnvifPtz:
         return cls(cams, tokens, transport, real_now) if cams else None
 
     def controls(self, camera_id: str) -> bool:
-        return camera_id in self.cams and (self.real_now is None or camera_id in self.real_now())
+        if camera_id not in self.cams:
+            return False
+        if self.real_now is None or camera_id in self.real_now():
+            self._last_real[camera_id] = time.monotonic()
+            return True
+        # not listed right now: the bridge may just be restarting (it empties its list first) or the file could not
+        # be read. A camera that was real a moment ago is still the same physical camera: keep controlling it
+        return time.monotonic() - self._last_real[camera_id] < REAL_GRACE_S
 
     def camera_ids(self) -> set[str]:
         return set(self.cams)

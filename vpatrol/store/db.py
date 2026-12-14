@@ -218,25 +218,38 @@ class Store:
         prev = "GENESIS"
         n = 0
         legacy_ok = True
-        with self._lock:   # one lock for rows AND tables: a patrol writing meanwhile must not look like tampering
+        with self._lock:   # one short, consistent read of rows AND tables (cheap SQL only); the heavy work is outside
             rows = self._db.execute("SELECT * FROM audit ORDER BY id").fetchall()
-            for r in rows:
-                expect = _hash(prev, r["at"], r["actor"], r["action"], r["data"])
-                if r["prev_hash"] == prev and r["hash"] == expect:
-                    legacy_ok = False
-                elif not (legacy_ok and r["prev_hash"] == prev
-                          and r["hash"] == _legacy_hash(prev, r["at"], r["actor"], r["action"], r["data"])):
-                    return {"ok": False, "broken_at": r["id"], "checked": n}
-                prev = r["hash"]
-                n += 1
-            mismatch = self._replay_matches_tables(rows)
+            tables = self._read_tables()
+        for r in rows:
+            expect = _hash(prev, r["at"], r["actor"], r["action"], r["data"])
+            if r["prev_hash"] == prev and r["hash"] == expect:
+                legacy_ok = False
+            elif not (legacy_ok and r["prev_hash"] == prev
+                      and r["hash"] == _legacy_hash(prev, r["at"], r["actor"], r["action"], r["data"])):
+                return {"ok": False, "broken_at": r["id"], "checked": n}
+            prev = r["hash"]
+            n += 1
+        mismatch = self._replay_matches_tables(rows, tables)
         if mismatch:
             return {"ok": False, "checked": n, "table_mismatch": mismatch}
         return {"ok": True, "checked": n}
 
-    def _replay_matches_tables(self, rows: list[sqlite3.Row]) -> str | None:
+    def _read_tables(self) -> tuple[list[Any], list[Any], list[Any]]:
+        """Raw rounds, checkpoints and alerts rows as they are now (cheap SQL only; they are parsed outside the
+        lock by _replay_matches_tables). Caller holds the store lock."""
+        return (self._db.execute("SELECT id,status,site_time FROM rounds").fetchall(),
+                self._db.execute("SELECT * FROM checkpoints").fetchall(),
+                self._db.execute("SELECT * FROM alerts").fetchall())
+
+    def _read_tables_locked(self) -> tuple[list[Any], list[Any], list[Any]]:
+        with self._lock:
+            return self._read_tables()
+
+    def _replay_matches_tables(self, rows: list[sqlite3.Row],
+                               tables: tuple[list[Any], list[Any], list[Any]] | None = None) -> str | None:
         """Rebuild rounds/checkpoints/alerts from the audit log and compare with the tables,
-        so editing a table row without a matching audit entry is detected. Caller holds the store lock."""
+        so editing a table row without a matching audit entry is detected."""
         rounds: dict[int, tuple[str, str | None]] = {}
         cps: dict[tuple[int, int], dict[str, Any]] = {}
         alerts: dict[int, dict[str, Any]] = {}
@@ -260,15 +273,13 @@ class Store:
                 alerts[d["alert"]].update(status="acknowledged", acked_by=r["actor"], note=d["note"])
             elif a == "alert_resolved" and d["alert"] in alerts:
                 alerts[d["alert"]]["status"] = "resolved"
-        t_rounds = {x["id"]: (x["status"], x["site_time"])
-                    for x in self._db.execute("SELECT id,status,site_time FROM rounds")}
+        raw_rounds, raw_cps, raw_alerts = tables if tables is not None else self._read_tables_locked()
+        t_rounds = {x["id"]: (x["status"], x["site_time"]) for x in raw_rounds}
         t_cps = {(x["round_id"], x["seq"]): {"camera": x["camera"], "preset": x["preset"],
                                               "passed": bool(x["passed"]), "snapshot": x["snapshot"],
-                                              "results": json.loads(x["results"])}
-                 for x in self._db.execute("SELECT * FROM checkpoints")}
+                                              "results": json.loads(x["results"])} for x in raw_cps}
         t_alerts = {x["id"]: {k: x[k] for k in ("camera", "check_name", "detail", "snapshot", "round_id",
-                                                "status", "acked_by", "note", "description")}
-                    for x in self._db.execute("SELECT * FROM alerts")}
+                                                "status", "acked_by", "note", "description")} for x in raw_alerts}
         if t_rounds != rounds:
             return "rounds"
         if t_cps != cps:
@@ -368,15 +379,15 @@ class Store:
         return True
 
     def ack_alert(self, aid: int, by: str, note: str) -> str:
-        """Returns "ok", "not_found" or "not_open". Resolved alerts can still be acknowledged."""
+        """Returns "ok", "not_found" or "not_open" (already acknowledged or resolved)."""
         with self._lock:
             if not 0 < aid < 2**62:
                 return "not_found"
             row = self._db.execute("SELECT status FROM alerts WHERE id=?", (aid,)).fetchone()
             if row is None:
                 return "not_found"
-            if row["status"] == "acknowledged":
-                return "not_open"
+            if row["status"] != "open":
+                return "not_open"   # already acknowledged, or a patrol resolved it meanwhile: nothing to do
             self._db.execute("UPDATE alerts SET status='acknowledged', acked_at=?, acked_by=?, note=? WHERE id=?",
                              (time.time(), by, note, aid))
             self._audit_locked(by, "alert_acknowledged", {"alert": aid, "note": note})

@@ -1,9 +1,11 @@
 """HTTP API + operator console."""
 from __future__ import annotations
 
+import threading
 import time
 from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 
 import cv2
 from fastapi import FastAPI, Header, HTTPException, Query, Request
@@ -233,12 +235,21 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         if r == "not_found":
             raise HTTPException(404, "no such alert")
         if r == "not_open":
-            raise HTTPException(409, "alert already acknowledged")
+            raise HTTPException(409, "alert is already acknowledged or closed")
         return {"status": "acknowledged"}
+
+    integrity_cache: dict[str, Any] = {"at": 0.0, "value": None}
+    integrity_lock = threading.Lock()
 
     @app.get("/api/audit")
     def audit(limit: int = Query(100, ge=1, le=1000)) -> dict[str, object]:
-        return {"integrity": store.verify_audit(), "entries": store.audit_log(limit)}
+        # the console asks every 3 s: a full re-check of a long log that often would keep the store busy, so the
+        # result is reused for 20 s (the daily report always checks afresh)
+        with integrity_lock:
+            if integrity_cache["value"] is None or time.time() - integrity_cache["at"] > 20:
+                integrity_cache.update(at=time.time(), value=store.verify_audit())
+            integrity = integrity_cache["value"]
+        return {"integrity": integrity, "entries": store.audit_log(limit)}
 
     @app.get("/api/reports/daily.pdf")
     def report(hours: float = Query(24, gt=0, le=24 * 31, allow_inf_nan=False)) -> Response:

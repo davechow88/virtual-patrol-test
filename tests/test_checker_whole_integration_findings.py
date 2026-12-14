@@ -44,14 +44,14 @@ def test_verify_audit_is_not_fooled_by_a_round_written_during_the_check(tmp_path
     assert s.verify_audit()["ok"]
     orig = s._replay_matches_tables
 
-    def interleaved(rows):
+    def interleaved(rows, tables=None):
         # the patrol thread gets the store lock between the two phases of verify_audit
         t = threading.Thread(target=lambda: s.start_round("t"))
         t.start()
         t.join(0.5)   # builder note: with the fix the writer must WAIT for the check (it holds the lock), so
         #               joining forever would deadlock the test itself; the check must still come out clean
         pending.append(t)
-        return orig(rows)
+        return orig(rows, tables)
 
     pending: list[threading.Thread] = []
     s._replay_matches_tables = interleaved

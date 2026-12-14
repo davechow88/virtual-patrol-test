@@ -3,8 +3,12 @@
 # separate `camera-feed` container, so stopping it makes the cameras go offline (Session 2).
 # Needs VP_LAB_TOKEN (at least 16 characters) in .env or the environment. It protects the lab endpoints.
 name: virtual-patrol-lab
+x-logging: &logging      # logs rotate: three files of at most 10 MB per service
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
 services:
   camera-feed:        # the "cameras": serves still pictures; the container a learner stops and starts
+    logging: *logging
     image: virtual-patrol-lab:latest   # same image as vpatrol: one build
     build: .
     command: ["python", "-m", "vpatrol.lab.camera_feed", "--dir", "lab/stills", "--port", "8090"]
@@ -13,6 +17,7 @@ services:
     restart: "no"     # when a learner stops it, it must stay stopped until they start it
 
   vpatrol:            # patrol engine + console + lab endpoints
+    logging: *logging
     image: virtual-patrol-lab:latest
     build: .
     command: ["python", "-m", "vpatrol.main", "--detector", "scripted"]
@@ -33,9 +38,11 @@ services:
   # `--profile video` / `--profile detection`. Only `docker compose config` was checked, they are not
   # wired into lab mode yet. ----
   mediamtx:
+    logging: *logging
     profiles: ["video"]
     image: bluenviron/mediamtx:latest
   cameras:
+    logging: *logging
     profiles: ["video"]
     image: linuxserver/ffmpeg:latest
     entrypoint: ["/bin/sh", "/deploy/cameras.sh"]
@@ -44,12 +51,14 @@ services:
       - ./deploy/cameras.sh:/deploy/cameras.sh:ro
     depends_on: [mediamtx]
   mqtt:
+    logging: *logging
     profiles: ["detection"]
     image: eclipse-mosquitto:2
     command: mosquitto -c /mosquitto-no-auth.conf
   frigate:
+    logging: *logging
     profiles: ["detection"]
-    image: ghcr.io/blakeblackshear/frigate:stable
+    image: ghcr.io/blakeblackshear/frigate:0.18.4
     shm_size: "256mb"
     volumes:
       - ./deploy/frigate:/config

@@ -227,7 +227,7 @@ class PatrolEngine:
             move_err = "this checkpoint has no preset, so which view the camera is in is not known"
         if move_err is not None:   # we do not know what the camera is looking at: judge nothing else
             st = self.det.state(cp.camera)
-            snap = self._snapshot(rid, seq, cp, st)
+            snap = self._snapshot(rid, seq, cp, st, physical=self.ptz.controls(cp.camera))
             res = [CheckResult(check="ptz_move", passed=False,
                                detail=f"camera view not confirmed ({cp.preset or 'no preset'}): {move_err}")]
             return CheckpointResult(round_id=rid, seq=seq, camera=cp.camera, preset=cp.preset,
@@ -256,17 +256,18 @@ class PatrolEngine:
             results.insert(0, CheckResult(check="ptz_move", passed=True, detail=f"moved to view {cp.preset}"))
         # draw the sample with the most objects, so the snapshot shows what triggered the alert
         evidence = max(samples, key=lambda s: sum(d.label != "motion" for d in s.detections))
-        snap = self._snapshot(rid, seq, cp, evidence)
+        snap = self._snapshot(rid, seq, cp, evidence, physical)
         return CheckpointResult(round_id=rid, seq=seq, camera=cp.camera, preset=cp.preset,
                                 started_at=started, finished_at=time.time(),
                                 passed=all(r.passed for r in results), results=results, snapshot=snap)
 
-    def _snapshot(self, rid: int, seq: int, cp: CheckpointCfg, st: CameraState) -> str | None:
+    def _snapshot(self, rid: int, seq: int, cp: CheckpointCfg, st: CameraState,
+                  physical: bool = False) -> str | None:
         frame = self.det.frame(cp.camera)
         if frame is None:
             return None
         view = (self.site.camera(cp.camera).ptz_presets.get(cp.preset)
-                if cp.preset and not self.ptz.controls(cp.camera) else None)
+                if cp.preset and not physical else None)
         img = render_view(frame, view, st, self.site.timezone)
         name = f"r{rid:05d}_{seq:02d}_{cp.camera}{'_' + cp.preset if cp.preset else ''}.jpg"
         cv2.imwrite(str(self.snap_dir / name), img)
