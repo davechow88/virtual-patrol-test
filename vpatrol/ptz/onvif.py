@@ -22,6 +22,7 @@ import secrets
 import threading
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -127,14 +128,17 @@ def _local(tag: str) -> str:
 
 class OnvifPtz:
     def __init__(self, cams: dict[str, _Cam], tokens: dict[str, dict[str, str]],
-                 transport: httpx.BaseTransport | None = None):
+                 transport: httpx.BaseTransport | None = None,
+                 real_now: Callable[[], set[str]] | None = None):
         self.cams, self.tokens = cams, tokens
         self._transport = transport
+        self.real_now = real_now   # who is REAL right now: a camera switched back to simulated is never moved
 
     # ---- setup -------------------------------------------------------------------------------------------
     @classmethod
     def from_env(cls, site: SiteCfg, real_ids: list[str], env: dict[str, str] | None = None,
-                 transport: httpx.BaseTransport | None = None) -> OnvifPtz | None:
+                 transport: httpx.BaseTransport | None = None,
+                 real_now: Callable[[], set[str]] | None = None) -> OnvifPtz | None:
         e = os.environ if env is None else env
         if e.get("VP_REAL_PTZ_OK", "").strip().lower() != "yes":
             if any(e.get(_env_key(c.id, "URL"), "").strip() for c in site.cameras):
@@ -168,10 +172,10 @@ class OnvifPtz:
                 continue
             cams[c.id] = _Cam(url, user, pw, prof)
             tokens[c.id] = dict(c.ptz_tokens)
-        return cls(cams, tokens, transport) if cams else None
+        return cls(cams, tokens, transport, real_now) if cams else None
 
     def controls(self, camera_id: str) -> bool:
-        return camera_id in self.cams
+        return camera_id in self.cams and (self.real_now is None or camera_id in self.real_now())
 
     def camera_ids(self) -> set[str]:
         return set(self.cams)
@@ -255,7 +259,9 @@ class OnvifPtz:
     def goto(self, camera_id: str, preset: str) -> None:
         cam = self.cams.get(camera_id)
         tok = self.tokens.get(camera_id, {}).get(preset)
-        if cam is None or tok is None or not _TOKEN.fullmatch(tok):
+        if cam is None or not self.controls(camera_id):
+            raise PtzError("this camera is not a real camera right now")
+        if tok is None or not _TOKEN.fullmatch(tok):
             raise PtzError("no ONVIF preset is configured for this view")
         with cam.lock:
             wait = cam.last_move + MIN_GAP_S - time.monotonic()

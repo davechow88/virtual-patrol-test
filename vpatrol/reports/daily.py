@@ -6,6 +6,7 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 from zoneinfo import ZoneInfo
 
 from reportlab.lib import colors
@@ -48,7 +49,7 @@ def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
                             topMargin=15 * mm, bottomMargin=15 * mm, title="Virtual patrol report")
     story = [
-        Paragraph(f"Virtual Patrol Report: {site_name}", ss["Title"]),
+        Paragraph(f"Virtual Patrol Report: {escape(site_name)}", ss["Title"]),
         Paragraph(f"Period: {_t(start, tz)} to {_t(end, tz)}  ·  PROTOTYPE, simulated cameras", ss["Normal"]),
         Spacer(1, 6 * mm),
     ]
@@ -79,7 +80,7 @@ def build_daily_report(store: Store, site_name: str, snap_dir: str | Path, hours
                 img = "(snapshot unreadable)"
         status = a["status"] + (f"\nby {a['acked_by']}" if a["acked_by"] else "")
         rows.append([_t(a["created_at"], tz), a["camera"], a["check_name"],
-                     Paragraph(a["detail"], ss["BodyText"]), status, img])
+                     Paragraph(escape(str(a["detail"])), ss["BodyText"]), status, img])
     if alerts:
         at = Table(rows, colWidths=[24 * mm, 22 * mm, 26 * mm, 40 * mm, 22 * mm, 42 * mm], repeatRows=1)
         at.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.grey),

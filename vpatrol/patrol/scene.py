@@ -5,6 +5,7 @@ Each patrol measures how much of the view now differs from it.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
@@ -34,14 +35,14 @@ class References:
     def __init__(self, site: SiteCfg, folder: str | Path):
         self.site = site
         self.dir = Path(folder)
-        self.physical_cameras: set[str] = set()   # really-moving cameras: the preset is the whole picture
+        self.is_physical: Callable[[str], bool] = lambda _c: False   # really-moving camera: preset = whole picture
         self.dir.mkdir(parents=True, exist_ok=True)
 
     def _cfg(self, name: str) -> ReferenceCfg:
         return self.site.references[name]
 
     def _view(self, ref: ReferenceCfg) -> Rect | None:
-        if ref.preset and ref.camera not in self.physical_cameras:
+        if ref.preset and not self.is_physical(ref.camera):
             return self.site.camera(ref.camera).ptz_presets.get(ref.preset)
         return None
 

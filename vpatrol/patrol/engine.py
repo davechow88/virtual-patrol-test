@@ -68,19 +68,33 @@ class PatrolEngine:
         self.notifier = notifier
         self.ptz: PtzController = ptz or NullPtz()
         # a physically moved camera shows the whole picture at each preset: no virtual crop for it
-        self.refs.physical_cameras = {c.id for c in site.cameras if self.ptz.controls(c.id)}
+        self.refs.is_physical = self.ptz.controls
         self.next_due: dict[str, float] = {}
         self.scale = time_scale
         self._manual: queue.Queue[str] = queue.Queue()
+        self._manual_pending: set[str] = set()
+        self._manual_lock = threading.Lock()
         self._stop = threading.Event()
         self._round_lock = threading.Lock()   # held while a round runs (and while lab reset wipes data)
         self._abort = threading.Event()       # set to cut a running round short (lab reset)
         self.current: dict[str, object] | None = None
         self._thread = threading.Thread(target=self._loop, daemon=True, name="patrol")
 
+    def requeue_undescribed(self) -> int:
+        """After a restart, describe open alerts whose description never arrived (the queue is in memory only)."""
+        if self.describe_worker is None:
+            return 0
+        n = 0
+        for a in reversed(self.store.alerts("open", limit=20)):
+            if a.get("snapshot") and not a.get("description") and (self.snap_dir / a["snapshot"]).is_file():
+                n += self.describe_worker.submit(a["id"], self.snap_dir / a["snapshot"],
+                                                 f"{a['camera']}: {a['detail']}")
+        return n
+
     def start(self) -> None:
         if self.describe_worker is not None:
             self.describe_worker.start()
+            self.requeue_undescribed()
         self._thread.start()
 
     def stop(self) -> None:
@@ -90,6 +104,10 @@ class PatrolEngine:
 
     def trigger(self, tour_id: str) -> None:
         self._tour(tour_id)  # validate
+        with self._manual_lock:
+            if tour_id in self._manual_pending:
+                return   # that round is already waiting: clicking again must not stack more
+            self._manual_pending.add(tour_id)
         self._manual.put(tour_id)
 
     def _tour(self, tour_id: str) -> TourCfg:
@@ -107,8 +125,9 @@ class PatrolEngine:
             except queue.Empty:
                 tour_id = None
             if tour_id is not None:
+                with self._manual_lock:
+                    self._manual_pending.discard(tour_id)
                 self._safe_round(self._tour(tour_id))
-                continue
             now = time.time()
             for t in self.site.tours:
                 # outside its windows a tour stays due, so it runs as soon as a window opens
@@ -146,6 +165,8 @@ class PatrolEngine:
                         self._manual.get_nowait()
                     except queue.Empty:
                         break
+                with self._manual_lock:
+                    self._manual_pending.clear()
                 self.current = None
                 self._abort.clear()
                 yield

@@ -121,8 +121,11 @@ class ScheduleManager:
             before = self._snapshot()
             saved = self.store.get_setting(KEY) or {"windows": {}, "tours": {}}
             merged = copy.deepcopy(saved)
-            for kind in ("windows", "tours"):
-                merged.setdefault(kind, {}).update(changes[kind])
+            merged.setdefault("windows", {}).update(changes["windows"])
+            for tid, item in changes["tours"].items():
+                # save only what was really changed, so a later YAML change to the other setting is not shadowed
+                part = {k: v for k, v in item.items() if v != before["tours"][tid][k]}
+                merged.setdefault("tours", {}).setdefault(tid, {}).update(part)
             # saved and audited in one transaction, then applied: if either fails nothing has changed
             self.store.change_setting_audited(KEY, merged, actor, "schedule_changed", {
                 "before": {k: {n: before[k][n] for n in changes[k]} for k in changes},
@@ -148,16 +151,26 @@ class ScheduleManager:
         if not saved:
             return
         keep: dict[str, Any] = {"windows": {}, "tours": {}}
+        full: dict[str, Any] = {"windows": {}, "tours": {}}   # saved items completed with the YAML values
         dropped: list[str] = []
         for kind in ("windows", "tours"):
             for name, item in (saved.get(kind) or {}).items() if isinstance(saved, dict) else []:
                 try:
-                    self.normalise({kind: {name: item}})
+                    if kind == "tours" and isinstance(item, dict) and name in self.defaults["tours"]:
+                        base = self.defaults["tours"][name]
+                        item = {k: v for k, v in item.items() if k not in base or v != base[k]}   # drop no-ops
+                        if not item:
+                            continue
+                        expanded = {**base, **item}
+                    else:
+                        expanded = item
+                    self.normalise({kind: {name: expanded}})
                     keep[kind][name] = item
+                    full[kind][name] = expanded
                 except ValueError as e:
                     dropped.append(f"{kind}/{str(name)[:40]}")
                     logging.getLogger("schedule").error("saved schedule entry %s/%s ignored: %s", kind, name, e)
-        changes = self.normalise(keep)
+        changes = self.normalise(full)
         self._apply(changes)
         if dropped or keep != saved:
             self.store.change_setting_audited(KEY, keep if (keep["windows"] or keep["tours"]) else None,

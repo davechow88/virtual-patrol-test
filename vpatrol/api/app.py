@@ -55,7 +55,6 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
     if auth is not None:
         install_auth(app, auth)
 
-    real_ids = set(real_camera_ids(site)) if lab is None else set()
     sched = schedule_mgr if schedule_mgr is not None else ScheduleManager(site, store, engine)
 
     def who(request: Request, supplied: str) -> str:
@@ -75,6 +74,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
 
     @app.get("/api/status")
     def status() -> dict[str, object]:
+        real_ids = set(real_camera_ids(site)) if lab is None else set()   # read each time: the bridge may have changed
         cams = []
         for c in site.cameras:
             st = det.state(c.id)
@@ -220,7 +220,12 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
 
     @app.get("/api/alerts")
     def alerts(status: str | None = None) -> list[dict[str, object]]:
-        return store.alerts(status)
+        rows = store.alerts(status)
+        if status is None:   # an old open alert must never fall off the list behind newer closed ones
+            have = {a["id"] for a in rows}
+            rows = sorted(rows + [a for a in store.alerts("open", limit=10_000) if a["id"] not in have],
+                          key=lambda a: -a["id"])
+        return rows
 
     @app.post("/api/alerts/{aid}/ack")
     def ack(aid: int, body: AckBody, request: Request) -> dict[str, str]:

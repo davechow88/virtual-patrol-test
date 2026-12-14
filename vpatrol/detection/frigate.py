@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from pathlib import Path
@@ -15,6 +16,15 @@ from vpatrol.detection.lite import OFFLINE_AFTER_S, _CamWorker
 
 log = logging.getLogger("frigate")
 STALE_S = 30.0  # drop a tracked object Frigate has not updated for this long
+
+
+_LABEL = re.compile(r"[a-z0-9_ -]{1,32}")
+
+
+def _clean_label(v: object) -> str:
+    """Frigate's object labels are plain words; anything else (markup, quotes) is not allowed to travel on."""
+    s = str(v or "").strip().lower()
+    return s if _LABEL.fullmatch(s) else "object"
 
 
 class FrigateDetector:
@@ -33,7 +43,7 @@ class FrigateDetector:
     def start(self) -> None:
         for w in self._frames.values():
             w.start()
-        self._client.connect(self._host, 1883, 30)
+        self._client.connect_async(self._host, 1883, 30)   # no crash if the broker is not up yet: retried
         self._client.loop_start()
 
     def stop(self) -> None:
@@ -52,7 +62,7 @@ class FrigateDetector:
                 return
             w, h = self._dims[cam]
             x1, y1, x2, y2 = a["box"]
-            det = Detection(label=a["label"], box=(x1 / w, y1 / h, x2 / w, y2 / h),
+            det = Detection(label=_clean_label(a.get("label")), box=(x1 / w, y1 / h, x2 / w, y2 / h),
                             score=float(a.get("score") or a.get("top_score") or 0))
             self._objs[cam][oid] = (det, time.time())
 

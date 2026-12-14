@@ -103,7 +103,8 @@ def main() -> None:
         det = LiteDetector(site, mqtt_host=mqtt_host)
     det.start()
     notifier = make_notifier(store, lab_mode=lab is not None)
-    ptz = None if lab is not None else OnvifPtz.from_env(site, real_camera_ids(site))
+    ptz = None if lab is not None else OnvifPtz.from_env(site, real_camera_ids(site),
+                                                      real_now=lambda: set(real_camera_ids(site)))
     engine = PatrolEngine(site, det, store, snaps, notifier=notifier, describer=make_describer(lab is not None),
                           ptz=ptz)
     store.audit("system", "started", {"detector": a.detector, "site": site.site,
@@ -126,7 +127,8 @@ def main() -> None:
         sched.load_saved()      # timings changed in the console survive restarts
     engine.start()
     app = create_app(site, det, store, engine, snaps, lab, auth, sched, mailer, retention)
-    uvicorn.run(app, host="0.0.0.0", port=a.port, log_level="warning")
+    uvicorn.run(app, host="0.0.0.0", port=a.port, log_level="warning",
+                proxy_headers=False)   # the client address is the real connection, never a header anyone can set
 
 
 if __name__ == "__main__":

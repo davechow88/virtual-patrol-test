@@ -234,7 +234,7 @@ async function rounds() {
     return `<div class="round"><div class="row" style="display:flex;justify-content:space-between">
       <span>Round ${x.id} · ${x.tour}${x.site_time ? ` <span class="muted">(site time ${x.site_time})</span>` : ""}</span>
       <span><span class="badge ${badge}">${x.status.replace("_", " ")}</span> <span class="muted">${t(x.started_at)}</span></span></div>
-      <div class="cps">${x.checkpoints.map(c => `<div class="cp ${c.passed ? "" : "fail"}" title="${c.results.map(r => (r.skipped ? "[skipped] " : r.passed ? "[ok] " : "[FAIL] ") + r.detail).join("\n")}">
+      <div class="cps">${x.checkpoints.map(c => `<div class="cp ${c.passed ? "" : "fail"}" title="${esc(c.results.map(r => (r.skipped ? "[skipped] " : r.passed ? "[ok] " : "[FAIL] ") + r.detail).join("\n"))}">
         ${c.snapshot ? `<a href="/snapshots/${c.snapshot}" target="_blank"><img src="/snapshots/${c.snapshot}" alt="${c.camera}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'muted',textContent:'picture deleted (retention)'}))"></a>` : ""}
         ${c.camera}${c.preset ? "·" + c.preset : ""}</div>`).join("")}</div></div>`;
   }).join("") || `<div class="muted">No rounds yet. The first starts about 10 s after launch.</div>`;

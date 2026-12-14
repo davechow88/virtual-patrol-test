@@ -14,6 +14,7 @@ Rect = tuple[float, float, float, float]  # normalised x1, y1, x2, y2
 
 
 class CameraCfg(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # a typo in config/site.yaml must fail at start, not be ignored
     id: str
     name: str
     zones: dict[str, list[Point]] = Field(default_factory=dict)
@@ -130,6 +131,7 @@ Check = Union[Literal["camera_online"], ZoneEmpty, MaxCount, SceneMatches]
 
 
 class CheckpointCfg(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # a typo in config/site.yaml must fail at start, not be ignored
     camera: str
     preset: str | None = None
     dwell_seconds: float = 4
@@ -137,6 +139,7 @@ class CheckpointCfg(BaseModel):
 
 
 class TourCfg(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # a typo in config/site.yaml must fail at start, not be ignored
     id: str
     name: str
     every_seconds: int = Field(ge=10)
@@ -145,10 +148,12 @@ class TourCfg(BaseModel):
 
 
 class AlertsCfg(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # a typo in config/site.yaml must fail at start, not be ignored
     cooldown_seconds: int = 300
 
 
 class SiteCfg(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # a typo in config/site.yaml must fail at start, not be ignored
     site: str
     rtsp_base: str
     timezone: str = "Asia/Singapore"

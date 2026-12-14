@@ -85,3 +85,5 @@ Agreed order of what is next:
 - Building inside the sandbox needs the proxy CA and `--network host` plus the proxy build args (use a scratch copy of the repo with the CA added; do not commit that change). If Docker Hub answers 429 for the base image, build with `DOCKER_BUILDKIT=0` to use the cached one.
 - Port 8080 is shared: stop the normal stack (`docker compose down`) before the lab stack (`-f docker-compose.lab.yml`).
 - The sandbox cannot reach `api.telegram.org`, so Telegram is tested against a fake server only. The first real test is David's.
+
+**Whole-code bug hunt (2026-12-14):** three Opus checkers (integration/upgrade, security, Windows/ops) plus a one-hour soak test (flat ~110 MB, 14 threads, no growth beyond pictures and database rows). 17 findings fixed; deferred: app image still runs as root (a non-root user could not write the existing data volume on upgrade; needs a chown-then-drop entrypoint). Frigate image is now pinned to 0.18.4 (was `stable`).
