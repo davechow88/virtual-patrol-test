@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS checkpoints(
 CREATE TABLE IF NOT EXISTS alerts(
   id INTEGER PRIMARY KEY, created_at REAL, camera TEXT, check_name TEXT, detail TEXT,
   snapshot TEXT, round_id INTEGER, status TEXT, acked_at REAL, acked_by TEXT, note TEXT, description TEXT);
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, role TEXT NOT NULL,
+  created_at REAL, disabled INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sessions(
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, csrf TEXT NOT NULL, created_at REAL, expires_at REAL);
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, at REAL, actor TEXT, action TEXT, data TEXT, prev_hash TEXT, hash TEXT);
 """
@@ -33,6 +38,7 @@ def _hash(prev: str, at: float, actor: str, action: str, data: str) -> str:
 class Store:
     def __init__(self, path: str | Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.path = Path(path)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._lock = threading.Lock()
@@ -50,6 +56,94 @@ class Store:
                                  (time.time(), r["id"]))
                 self._audit_locked("system", "round_finished", {"round": r["id"], "status": "interrupted"})
 
+    # ---- users and sessions (see vpatrol/auth) -------------------------------------------------
+    def user_count(self) -> int:
+        with self._lock:
+            return int(self._db.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+
+    def create_user(self, username: str, pw_hash: str, role: str, only_if_none: bool = False) -> bool:
+        """False if the name is taken (or, with only_if_none, if any user already exists)."""
+        with self._lock:
+            if only_if_none and self._db.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+                return False
+            try:
+                self._db.execute("INSERT INTO users(username,pw_hash,role,created_at) VALUES(?,?,?,?)",
+                                 (username, pw_hash, role, time.time()))
+            except sqlite3.IntegrityError:
+                return False
+            self._db.commit()
+            return True
+
+    def get_user(self, username: str) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._db.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        return dict(r) if r else None
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT id,username,role,created_at,disabled FROM users ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+
+    def active_admins(self) -> int:
+        with self._lock:
+            return int(self._db.execute(
+                "SELECT COUNT(*) FROM users WHERE role='admin' AND disabled=0").fetchone()[0])
+
+    def set_user_disabled(self, username: str, disabled: bool) -> str:
+        """'ok', 'not_found' or 'last_admin'. The last-active-admin check and the update are one step."""
+        with self._lock:
+            u = self._db.execute("SELECT role, disabled FROM users WHERE username=?", (username,)).fetchone()
+            if u is None:
+                return "not_found"
+            if disabled and u["role"] == "admin" and not u["disabled"] and self._db.execute(
+                    "SELECT COUNT(*) FROM users WHERE role='admin' AND disabled=0").fetchone()[0] <= 1:
+                return "last_admin"
+            cur = self._db.execute("UPDATE users SET disabled=? WHERE username=?", (int(disabled), username))
+            if disabled and cur.rowcount:
+                self._db.execute("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)",
+                                 (username,))
+            self._db.commit()
+            return "ok"
+
+    def set_user_password(self, username: str, pw_hash: str, keep_session: str | None = None) -> bool:
+        """New password: every session of that user ends, except `keep_session` (their current one)."""
+        with self._lock:
+            cur = self._db.execute("UPDATE users SET pw_hash=? WHERE username=?", (pw_hash, username))
+            self._db.execute("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)"
+                             " AND token_hash IS NOT ?", (username, keep_session))
+            self._db.commit()
+            return bool(cur.rowcount)
+
+    def remove_all_users(self) -> int:
+        with self._lock:
+            n = self._db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            self._db.execute("DELETE FROM sessions")
+            self._db.execute("DELETE FROM users")
+            self._db.commit()
+            return int(n)
+
+    def create_session(self, token_hash: str, username: str, csrf: str, expires_at: float) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM sessions WHERE expires_at < ?", (time.time(),))
+            self._db.execute(
+                "INSERT INTO sessions(token_hash,user_id,csrf,created_at,expires_at)"
+                " VALUES(?,(SELECT id FROM users WHERE username=?),?,?,?)",
+                (token_hash, username, csrf, time.time(), expires_at))
+            self._db.commit()
+
+    def get_session(self, token_hash: str) -> dict[str, Any] | None:
+        """The live session with its user, or None if unknown, expired or the user is disabled."""
+        with self._lock:
+            r = self._db.execute(
+                "SELECT s.csrf, s.expires_at, u.username, u.role FROM sessions s JOIN users u ON u.id=s.user_id"
+                " WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0", (token_hash, time.time())).fetchone()
+        return dict(r) if r else None
+
+    def delete_session(self, token_hash: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
+            self._db.commit()
+
     def reset(self) -> None:
         """Lab reset: wipe every table. The audit chain starts again from GENESIS (and still verifies,
         because the tables it is replayed against are empty too)."""
@@ -61,8 +155,9 @@ class Store:
     def audit_events(self, actions: set[str] | None = None) -> list[dict[str, Any]]:
         """Audit entries in order (id, action, data, at), optionally only some actions. Read-only."""
         with self._lock:
-            rows = self._db.execute("SELECT id,at,action,data FROM audit ORDER BY id").fetchall()
-        return [{"id": r["id"], "at": r["at"], "action": r["action"], "data": json.loads(r["data"])}
+            rows = self._db.execute("SELECT id,at,actor,action,data FROM audit ORDER BY id").fetchall()
+        return [{"id": r["id"], "at": r["at"], "actor": r["actor"], "action": r["action"],
+                 "data": json.loads(r["data"])}
                 for r in rows if actions is None or r["action"] in actions]
 
     # ---- audit -------------------------------------------------------

@@ -1,7 +1,11 @@
 """Generate frigate/config.yml from config/site.yaml (probes each stream's size)."""
-import json, subprocess, sys
+import json
+import subprocess
+import sys
 from pathlib import Path
+
 import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vpatrol.contracts import load_site
 

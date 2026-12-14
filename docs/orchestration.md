@@ -64,7 +64,7 @@ Built per the brief (everything off unless `VP_LAB_MODE=1`; normal `docker compo
 - Not in this stage (as briefed): launcher, accounts, learning page, payments, scenarios for Sessions 3-8. Lab endpoint names and shapes are the launcher's interface: keep them stable and tell David if one must change.
 
 Agreed order of what is next:
-1. **#5 login and roles** (operator acknowledges exceptions; admin changes settings; audit log records real user names)
+1. ~~**#5 login and roles**~~ DONE, see README "Logins and roles" (operator acknowledges exceptions; admin changes settings; audit log records real user names)
 2. **Console schedule editor** (timings only, audited). David decided it comes *after* #5.
 3. **#4 AI descriptions** (a `Describer` seam and an alert `description` field already exist; model choice undecided)
 4. **#3 real RTSP/ONVIF cameras and PTZ** (needs David's approval before any real connection)

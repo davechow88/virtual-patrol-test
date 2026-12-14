@@ -103,6 +103,17 @@ Every **new** exception is sent to Telegram with its snapshot (repeats of the sa
 
 Safeguards: at most 10 messages per 10 minutes, then one "many exceptions, check the console" notice; a failed send never delays a patrol, shows "LAST SEND FAILED" in the console and is recorded in the audit log (outcome only, never the token or chat ids). While the console clock is simulated, messages are marked "TEST".
 
+## Logins and roles
+
+The console needs a sign-in (the live camera view and snapshots too). Lab mode is the exception: it has no logins and uses its own token.
+
+- **First start:** there is no default account. While no user exists the server prints a one-time setup code in its log. Run `docker compose logs vpatrol`, find the line `FIRST-TIME SETUP ... setup code: ...`, open http://localhost:8080 and create the admin account with that code.
+- **Roles:** *operator* can watch, run a patrol now and acknowledge alerts. *admin* can also change the clock, capture reference pictures, send the Telegram test and manage users (Users panel in the console).
+- Passwords are 10 to 128 characters and stored only as scrypt hashes. Five wrong passwords lock that username (from that address) for five minutes; 30 wrong attempts of any kind from one address block every login from it for five minutes (this also bounds password-hashing load). Behind one shared address (NAT, proxy) a stranger could therefore delay a sign-in by five minutes, but cannot get in.
+- Sessions last 12 hours; signing out, disabling a user or resetting their password ends their sessions. If you serve the console over HTTPS, set `VP_COOKIE_SECURE=1` in `.env`.
+- The audit log records the signed-in username for every acknowledge, clock change, capture and user change, plus logins and failed logins (never passwords).
+- **Locked out of every admin account:** on the machine running the stack, run `docker compose exec vpatrol python -m vpatrol.auth.reset var/patrol.db`, then `docker compose restart vpatrol` and read the new setup code in the log. Rounds, alerts and the audit log are kept (the reset is audited).
+
 ## Lab mode (hosted course sandbox)
 
 A small, separate stack for teaching: no ffmpeg, MediaMTX, MQTT or Frigate, and **nothing changes in normal use**. Everything here is off unless `VP_LAB_MODE=1`, and the normal `docker compose up` is untouched.
@@ -132,4 +143,4 @@ A small, separate stack for teaching: no ffmpeg, MediaMTX, MQTT or Frigate, and 
 - Frigate on CPU (no GPU here): fine for 4 cameras at 5 fps, about 70% of 4 cores.
 - Alerts go to the console and, if configured, Telegram. No email yet. Alerts are not re-sent if nobody acknowledges them.
 - Virtual PTZ only; real ONVIF PTZ not wired.
-- No login on the console.
+- Logins are local to this console (no single sign-on, no two-factor yet).

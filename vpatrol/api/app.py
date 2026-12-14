@@ -6,11 +6,13 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import cv2
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from vpatrol.auth.routes import install as install_auth
+from vpatrol.auth.service import AuthService
 from vpatrol.contracts import SiteCfg, check_name
 from vpatrol.detection.base import Detector
 from vpatrol.detection.scripted import ScriptedDetector
@@ -36,12 +38,22 @@ class CaptureBody(BaseModel):
 
 class AckBody(BaseModel):
     by: str = Field(default="operator", min_length=1, max_length=64, pattern=r"\S")
-    note: str = ""
+    note: str = Field(default="", max_length=500)
 
 
 def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine, snap_dir: Path,
-               lab: LabContext | None = None) -> FastAPI:
+               lab: LabContext | None = None, auth: AuthService | None = None) -> FastAPI:
     app = FastAPI(title="Virtual Patrol (prototype)")
+    if auth is not None and lab is not None:
+        raise ValueError("lab mode uses its own token and has no logins; do not enable both")
+    if auth is not None:
+        install_auth(app, auth)
+
+    def who(request: Request, supplied: str) -> str:
+        """With logins on, the audit trail names the signed-in user, never a name the browser supplied."""
+        sess = getattr(request.state, "session", None)
+        return str(sess["username"]) if sess else supplied.strip()
+
     if lab is not None:
         if not isinstance(det, ScriptedDetector):
             raise ValueError("lab mode needs the scripted detector")
@@ -88,7 +100,8 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
                 "tours": tours}
 
     @app.post("/api/clock")
-    def set_clock(body: ClockBody, x_lab_token: str | None = Header(default=None)) -> dict[str, object]:
+    def set_clock(body: ClockBody, request: Request,
+                  x_lab_token: str | None = Header(default=None)) -> dict[str, object]:
         if body.speed != 1.0:
             if lab is None:
                 raise HTTPException(400, "fast-forward is only available in lab mode")
@@ -101,7 +114,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
             data["speed"] = body.speed
         with lab.mutex if lab is not None else nullcontext():   # not in the middle of a lab reset
             engine.clock.simulate(body.simulate, body.speed)
-            store.audit(body.by.strip(), "clock_simulated" if body.simulate else "clock_real", data)
+            store.audit(who(request, body.by), "clock_simulated" if body.simulate else "clock_real", data)
         return {"simulated": engine.clock.simulated, "site_time": engine.clock.now().strftime("%a %H:%M")}
 
     @app.get("/api/notifications")
@@ -111,10 +124,10 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         return engine.notifier.status()
 
     @app.post("/api/notifications/test")
-    def notifications_test(body: CaptureBody) -> dict[str, object]:
+    def notifications_test(body: CaptureBody, request: Request) -> dict[str, object]:
         if engine.notifier is None or not engine.notifier.configured:
             raise HTTPException(409, "No notification channel is configured (see README: Telegram alerts)")
-        reached, err = engine.notifier.send_test(body.by.strip())
+        reached, err = engine.notifier.send_test(who(request, body.by))
         if err == RATE_LIMITED:
             raise HTTPException(429, err)
         if reached == 0:
@@ -132,7 +145,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         return FileResponse(engine.refs.path(name), headers={"Cache-Control": "no-store"})
 
     @app.post("/api/references/{name}/capture")
-    def capture_reference(name: str, body: CaptureBody) -> dict[str, object]:
+    def capture_reference(name: str, body: CaptureBody, request: Request) -> dict[str, object]:
         ref = site.references.get(name)
         if ref is None:
             raise HTTPException(404, "unknown reference")
@@ -140,7 +153,7 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         if frame is None or not det.state(ref.camera).online:
             raise HTTPException(503, "no live video from that camera")
         engine.refs.capture(name, frame)
-        store.audit(body.by.strip(), "reference_captured", {"reference": name, "camera": ref.camera,
+        store.audit(who(request, body.by), "reference_captured", {"reference": name, "camera": ref.camera,
                                                              "preset": ref.preset})
         return {"status": "captured", "captured_at": engine.refs.captured_at(name)}
 
@@ -161,12 +174,12 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         return store.rounds(limit)
 
     @app.post("/api/tours/{tour_id}/run")
-    def run_tour(tour_id: str) -> dict[str, str]:
+    def run_tour(tour_id: str, request: Request) -> dict[str, str]:
         try:
             engine.trigger(tour_id)
         except KeyError:
             raise HTTPException(404, "unknown tour") from None
-        store.audit("operator", "manual_round_requested", {"tour": tour_id})
+        store.audit(who(request, "operator"), "manual_round_requested", {"tour": tour_id})
         return {"status": "queued"}
 
     @app.get("/api/alerts")
@@ -174,8 +187,8 @@ def create_app(site: SiteCfg, det: Detector, store: Store, engine: PatrolEngine,
         return store.alerts(status)
 
     @app.post("/api/alerts/{aid}/ack")
-    def ack(aid: int, body: AckBody) -> dict[str, str]:
-        r = store.ack_alert(aid, body.by.strip(), body.note)
+    def ack(aid: int, body: AckBody, request: Request) -> dict[str, str]:
+        r = store.ack_alert(aid, who(request, body.by), body.note)
         if r == "not_found":
             raise HTTPException(404, "no such alert")
         if r == "not_open":

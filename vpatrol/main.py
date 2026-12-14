@@ -9,6 +9,7 @@ from pathlib import Path
 import uvicorn
 
 from vpatrol.api.app import create_app
+from vpatrol.auth.service import AuthService
 from vpatrol.contracts import load_site
 from vpatrol.detection.base import Detector
 from vpatrol.detection.lite import LiteDetector
@@ -69,7 +70,9 @@ def main() -> None:
                                       "notifications": notifier.status()["recipients"]})
     if lab is not None:
         store.audit("lab", "lab_started", {"detector": "scripted"})
-    uvicorn.run(create_app(site, det, store, engine, snaps, lab), host="0.0.0.0", port=a.port, log_level="warning")
+    auth = None if lab is not None else AuthService(store, secure_cookie=os.environ.get("VP_COOKIE_SECURE") == "1")
+    app = create_app(site, det, store, engine, snaps, lab, auth)
+    uvicorn.run(app, host="0.0.0.0", port=a.port, log_level="warning")
 
 
 if __name__ == "__main__":

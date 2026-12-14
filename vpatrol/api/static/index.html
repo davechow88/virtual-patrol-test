@@ -52,20 +52,39 @@
   .ref { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
   .ref img { width:96px; height:54px; object-fit:cover; border-radius:4px; background:#000; }
   .desc { font-style:italic; color:#c9d4ff; margin-top:4px; }
+  #gate { position:fixed; inset:0; background:var(--bg); display:none; align-items:center; justify-content:center; z-index:10; }
+  #gate form { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:24px; width:320px; display:flex; flex-direction:column; gap:10px; }
+  #gate input, .users input, .users select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:4px; padding:7px; font:inherit; }
+  #gate-err { color:var(--bad); min-height:1.3em; }
+  body.not-admin .admin-only { display:none !important; }
+  .users table { width:100%; border-collapse:collapse; } .users td, .users th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
+  .users .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
 </style>
 </head>
 <body>
+<div id="gate"><form id="gate-form" autocomplete="on">
+  <h2 id="gate-title" style="margin:0">Sign in</h2>
+  <div class="muted" id="gate-help"></div>
+  <input id="g-code" placeholder="Setup code (from the server log)" autocomplete="off" hidden>
+  <input id="g-user" placeholder="Username" autocomplete="username">
+  <input id="g-pass" type="password" placeholder="Password" autocomplete="current-password">
+  <div id="gate-err"></div>
+  <button type="submit" id="gate-btn">Sign in</button>
+</form></div>
 <header>
   <h1>Virtual Patrol Console</h1><span class="site" id="site"></span>
   <span class="spacer"></span>
   <span class="muted" id="audit"></span>
   <span class="badge clock" id="clock" title="Site time"></span>
-  <select id="clockset" title="Simulate a time of day (for testing schedules)">
+  <select class="admin-only" id="clockset" title="Simulate a time of day (for testing schedules)">
     <option value="">Real time</option><option value="sim" hidden>Simulated</option><option>02:00</option><option>06:30</option><option>14:00</option><option>21:00</option>
   </select>
   <a class="btn secondary" href="/api/reports/daily.pdf" target="_blank">Daily report (PDF)</a>
   <select id="tour"></select>
   <button id="run">Run patrol now</button>
+  <span class="muted" id="whoami" hidden></span>
+  <button class="secondary" id="chpw" hidden>Change password</button>
+  <button class="secondary" id="logout" hidden>Sign out</button>
 </header>
 <main>
   <div>
@@ -73,6 +92,9 @@
     <div class="tiles" id="tiles"></div>
     <section class="panel" style="margin-top:16px"><h2>Recent patrol rounds</h2><div id="rounds"></div></section>
     <section class="panel" style="margin-top:16px"><h2>Schedule</h2><div class="chips" id="windows"></div><div id="tours"></div></section>
+    <section class="panel users admin-only" id="users-panel" hidden><h2>Users</h2><div id="users"></div>
+      <div class="row"><input id="nu-name" placeholder="username"><input id="nu-pass" type="password" placeholder="password (10+ chars)" autocomplete="new-password">
+        <select id="nu-role"><option>operator</option><option>admin</option></select><button id="nu-add">Add user</button></div></section>
     <section class="panel"><h2>Reference pictures</h2>
       <div class="muted">Capture when the scene is in its correct state. Patrols flag lasting changes.</div>
       <div id="refs"></div></section>
@@ -80,7 +102,7 @@
   <div>
     <section class="panel"><h2>Exceptions <span id="open-count"></span></h2>
       <div class="row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <span class="muted" id="notify-status"></span><button class="secondary" id="notify-test" hidden>Send test message</button></div>
+        <span class="muted" id="notify-status"></span><button class="secondary admin-only" id="notify-test" hidden>Send test message</button></div>
       <div id="alerts"></div></section>
   </div>
 </main>
@@ -89,7 +111,72 @@ const $ = (id) => document.getElementById(id);
 const t = (ts) => ts ? new Date(ts * 1000).toLocaleTimeString() : "-";
 let cams = [], tour = null;
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
-async function j(url, opts) { const r = await fetch(url, opts); if (!r.ok) throw new Error(r.status); return r.json(); }
+let ME = null, CSRF = "", authOn = false, started = false;
+async function j(url, opts = {}) {
+  opts = { ...opts, headers: { ...(opts.headers || {}) } };
+  if (CSRF && (opts.method || "GET") !== "GET") opts.headers["X-VP-CSRF"] = CSRF;
+  const r = await fetch(url, opts);
+  if (r.status === 401 && authOn) { showGate(); throw new Error(401); }
+  if (!r.ok) { const e = new Error(r.status); try { e.detail = (await r.json()).detail; } catch (_) {} throw e; }
+  return r.json();
+}
+const POST = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+let gateMode = "login";
+function showGate(setup) {
+  gateMode = setup ? "setup" : "login"; ME = null; CSRF = "";
+  $("gate").style.display = "flex"; $("whoami").hidden = $("logout").hidden = $("chpw").hidden = true;
+  $("gate-title").textContent = setup ? "Create the admin account" : "Sign in";
+  $("gate-help").textContent = setup ? "First start: enter the setup code printed in the server log (docker compose logs vpatrol), then choose a username and password." : "";
+  $("g-code").hidden = !setup; $("g-pass").autocomplete = setup ? "new-password" : "current-password";
+  $("gate-btn").textContent = setup ? "Create admin" : "Sign in"; $("gate-err").textContent = "";
+}
+function signedIn(info) {
+  ME = info; CSRF = info.csrf; $("gate").style.display = "none"; $("g-pass").value = ""; $("g-code").value = "";
+  document.body.classList.toggle("not-admin", info.role !== "admin");
+  $("whoami").textContent = `${info.username} (${info.role})`; $("whoami").hidden = $("logout").hidden = $("chpw").hidden = false;
+  $("users-panel").hidden = info.role !== "admin"; if (info.role === "admin") users();
+  if (!started) { started = true; tick(); slow(); setInterval(tick, 1000); setInterval(slow, 3000); }
+}
+$("gate-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const body = { username: $("g-user").value, password: $("g-pass").value };
+  if (gateMode === "setup") body.code = $("g-code").value;
+  try {
+    const r = await fetch(gateMode === "setup" ? "/api/auth/setup" : "/api/auth/login", POST(body));
+    const d = await r.json();
+    if (!r.ok) { $("gate-err").textContent = typeof d.detail === "string" ? d.detail : "Check the details and try again."; return; }
+    signedIn(d);
+  } catch (_) { $("gate-err").textContent = "Cannot reach the server."; }
+};
+$("logout").onclick = async () => { try { await j("/api/auth/logout", { method: "POST" }); } catch (_) {} showGate(false); };
+$("chpw").onclick = async () => {
+  const current = prompt("Current password"); if (current === null) return;
+  const nw = prompt("New password (10 characters or more)"); if (nw === null) return;
+  try { await j("/api/auth/password", POST({ current, new: nw })); alert("Password changed."); }
+  catch (e) { alert(e.detail || "Password not changed."); }
+};
+async function users() {
+  try {
+    const u = await j("/api/users");
+    $("users").innerHTML = `<table><tr><th>User</th><th>Role</th><th></th></tr>${u.map(x => `<tr><td>${esc(x.username)}${x.disabled ? " (disabled)" : ""}</td><td>${esc(x.role)}</td>
+      <td><button class="secondary" data-u="${esc(x.username)}" data-a="${x.disabled ? "enable" : "disable"}">${x.disabled ? "Enable" : "Disable"}</button>
+      <button class="secondary" data-u="${esc(x.username)}" data-a="password">Reset password</button></td></tr>`).join("")}</table>`;
+  } catch (_) {}
+}
+$("users").onclick = async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const name = b.dataset.u, a = b.dataset.a;
+  try {
+    if (a === "password") { const pw = prompt(`New password for ${name} (10+ characters)`); if (pw === null) return; await j(`/api/users/${encodeURIComponent(name)}/password`, POST({ password: pw })); alert("Password reset. Their sessions were ended."); }
+    else await j(`/api/users/${encodeURIComponent(name)}/${a}`, { method: "POST" });
+  } catch (err) { alert(err.detail || "Not done."); }
+  users(); audit();
+};
+$("nu-add").onclick = async () => {
+  try { await j("/api/users", POST({ username: $("nu-name").value, password: $("nu-pass").value, role: $("nu-role").value })); $("nu-name").value = $("nu-pass").value = ""; }
+  catch (err) { alert(err.detail || "User not created."); }
+  users(); audit();
+};
 
 async function status() {
   const s = await j("/api/status");
@@ -182,7 +269,7 @@ async function refs() {
     ${x.captured_at ? `<img src="/api/references/${x.name}.png?t=${x.captured_at}" alt="reference ${x.name}">` : `<div class="muted" style="width:96px">not captured</div>`}
     <div style="flex:1"><b>${x.name}</b> <span class="muted">${x.camera}${x.preset ? "·" + x.preset : ""}</span><div class="muted">${x.description}</div>
     ${x.captured_at ? `<div class="muted">captured ${t(x.captured_at)}</div>` : ""}</div>
-    <button class="secondary" onclick="capture('${x.name}')">Capture now</button></div>`).join("");
+    <button class="secondary admin-only" onclick="capture('${x.name}')">Capture now</button></div>`).join("");
 }
 async function capture(name) {
   if (!confirm(`Use the live view as the CORRECT state for "${name}"? Patrols will flag changes from it.`)) return;
@@ -208,7 +295,14 @@ $("notify-test").onclick = async () => {
   notifications(); audit();
 };
 async function slow() { try { await Promise.all([alerts(), rounds(), audit(), schedule(), refs(), notifications()]); } catch (e) {} }
-tick(); slow(); setInterval(tick, 1000); setInterval(slow, 3000);
+(async () => {   // sign-in first; if the server has no logins (lab mode) just start
+  let st;
+  try { st = await (await fetch("/api/auth/state")).json(); } catch (_) { st = null; }
+  if (!st || !st.auth) { authOn = false; started = true; tick(); slow(); setInterval(tick, 1000); setInterval(slow, 3000); return; }
+  authOn = true;
+  try { const r = await fetch("/api/auth/me"); if (r.ok) return signedIn(await r.json()); } catch (_) {}
+  showGate(st.setup_needed);
+})();
 </script>
 </body>
 </html>
