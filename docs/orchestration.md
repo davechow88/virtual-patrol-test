@@ -5,12 +5,12 @@ The code is the source of truth for *what* exists; this file is about *how work 
 
 ## Roles and models
 
-| Role | Does | Model used so far |
+| Role | Does | Model to use (history) |
 |---|---|---|
 | **David** (owner) | Decides at gates; approves anything that reaches real people, real cameras or real footage; runs the system on his Windows PC | n/a |
-| **Orchestrator** (the main Claude Code session) | Plans each feature, builds it, runs the verification, launches the checker, fixes findings, commits and pushes, reports to David | Opus 5.5, then Sonnet 5.5 (changed mid-project by David) |
+| **Orchestrator** (the main Claude Code session) | Plans each feature, builds it, runs the verification, launches the checker, fixes findings, commits and pushes, reports to David | Sonnet 5.6 (history: Opus 5.5, then Sonnet 5.5) |
 | **Builder** | Writes code and its own tests. In practice the orchestrator is the builder | same as orchestrator |
-| **Checker** | Independent review of a finished feature, in a fresh context (a sub-agent) | Sonnet for passes 1 to 3; Opus for the Telegram pass. Rule: use a *different* model from the builder when possible |
+| **Checker** | Independent review of a finished feature, in a fresh context (a sub-agent) | Opus 5.5; optional extra pass with Fable 5.2 for high-risk work (real cameras, real footage, PTZ). Rule: use a *different* model from the builder (history: Sonnet for passes 1 to 3, then Opus) |
 | **Researcher + reviewer pair** | David's idea: research and review before writing a spec | Not used yet. The project went straight to a quick prototype. Use it before large or risky features (real cameras, AI descriptions) |
 
 ## Flow for each feature
