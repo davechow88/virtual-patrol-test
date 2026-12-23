@@ -197,3 +197,7 @@ A small, separate stack for teaching: no ffmpeg, MediaMTX, MQTT or Frigate, and 
 - Alerts go to the console and, if configured, Telegram. No email yet. Alerts are not re-sent if nobody acknowledges them.
 - Real PTZ: ONVIF GotoPreset only, tested against a simulated camera. Real cameras: see "Real cameras" (old pictures are deleted automatically, see "Deleting old pictures").
 - Logins are local to this console (no single sign-on, no two-factor yet).
+
+## Going live
+
+See [docs/go-live.md](docs/go-live.md): email setup, the checklist before a real camera, and draft privacy paperwork.
